@@ -11,6 +11,11 @@ copia para junto dos dados convertidos e escreve dois arquivos ao lado dele:
 
 Com isso o QGIS abre a imagem no lugar certo, sem georreferenciamento manual.
 
+No GeoPackage a imagem ligada vai para DENTRO do arquivo, sem pasta ao lado
+(gravar_imagem_no_gpkg): o JPEG ou o PNG original vira um pedaco (tile) so, sem decodificar
+nada. So cabe o que o formato guarda -- ver conferir_para_o_gpkg; o resto continua como
+acima.
+
 A figura COLADA no desenho (OLE2FRAME, como a tabela de areas do desenho real) e outra
 coisa: ela mora dentro do desenho, nao ha arquivo para copiar. Ela e gravada como PNG --
 dentro do GeoPackage, em pedacos (gravar_figura_no_gpkg), ou num arquivo com o de mundo
@@ -194,6 +199,123 @@ def _gravar_sistema(caminho_imagem, epsg):
 
 
 # ---------------------------------------------------------------------------
+# Qual e qual: o id de cada imagem do desenho
+# ---------------------------------------------------------------------------
+
+def id_da_figura(figura, posicao):
+    """O id da figura colada (um dos de figuras_coladas): "fig:" e o handle dela no
+    desenho, ou "fig#N" se o handle faltar (N e a posicao dela na lista). A previa e a
+    conversao leem o mesmo DXF, entao dao o mesmo id."""
+    topo = (figura.get("topo") or "").upper()
+    return "fig:%s" % topo if topo else "fig#%d" % posicao
+
+
+def id_da_imagem(imagem, posicao):
+    """O id da imagem ligada a um arquivo (uma de dxf_extras.ler): "img:" e o handle dela."""
+    handle = (imagem.get("handle") or "").upper()
+    return "img:%s" % handle if handle else "img#%d" % posicao
+
+
+# ---------------------------------------------------------------------------
+# Imagem ligada, dentro do GeoPackage
+# ---------------------------------------------------------------------------
+
+# Acima disso a imagem fica solta, ao lado: um pedaco so deste tamanho e lido inteiro pelo
+# QGIS. Medido no QGIS 3.44 e 4.2: 54 milhoes de pixels (9000 x 6000) abrem em meio segundo.
+LIMITE_DE_PIXELS = 64000000
+
+MOTIVO_DO_FORMATO = "o .gpkg só guarda JPEG e PNG de 8 bits"
+MOTIVO_DO_GIRO = "ela está girada ou espelhada no desenho, e o .gpkg não guarda imagem assim"
+
+
+class NaoVaiParaOGpkg(Exception):
+    """A imagem nao cabe no GeoPackage. `motivo` e a frase para o log, que conta por que ela
+    ficou solta numa pasta ao lado."""
+
+    def __init__(self, motivo):
+        super().__init__(motivo)
+        self.motivo = motivo
+
+
+def _jpeg_de_8_bits_cinza_ou_cores(fp):
+    """True se o JPEG tem 8 bits e 1 ou 3 componentes (cinza ou cor). Com 4 (CMYK) o QGIS
+    mostraria as cores trocadas."""
+    fp.seek(2)
+    while True:
+        marcador = fp.read(2)
+        if len(marcador) < 2 or marcador[0] != 0xFF:
+            return False
+        tipo = marcador[1]
+        if tipo in (0xD8, 0x01) or 0xD0 <= tipo <= 0xD7:
+            continue
+        tamanho = struct.unpack(">H", fp.read(2))[0]
+        if 0xC0 <= tipo <= 0xCF and tipo not in (0xC4, 0xC8, 0xCC):
+            precisao, _altura, _largura, componentes = struct.unpack(">BHHB", fp.read(6))
+            return precisao == 8 and componentes in (1, 3)
+        fp.seek(tamanho - 2, 1)
+
+
+def _formato_no_gpkg(caminho):
+    """"jpeg" ou "png" se o arquivo e um que o GeoPackage guarda como esta (confere os
+    primeiros bytes: a extensao pode mentir), senao None. O PNG tem de ser de 8 bits por
+    canal: o de 16 bits aparece com as cores erradas no QGIS."""
+    try:
+        with open(caminho, "rb") as fp:
+            cabeca = fp.read(32)
+            if cabeca[:8] == b"\x89PNG\r\n\x1a\n":
+                bits, tipo_de_cor = cabeca[24], cabeca[25]
+                return "png" if bits == 8 and tipo_de_cor in (0, 2, 3, 4, 6) else None
+            if cabeca[:2] == b"\xff\xd8":
+                return "jpeg" if _jpeg_de_8_bits_cinza_ou_cores(fp) else None
+    except (OSError, struct.error):
+        pass
+    return None
+
+
+def _alinhada_e_de_pe(imagem):
+    """O quadro da imagem no desenho nao esta girado nem espelhado: a base segue o eixo X
+    para a direita e a lateral o eixo Y para cima (o que o GeoPackage consegue guardar)."""
+    ux, uy = imagem["u"]
+    vx, vy = imagem["v"]
+    return ux > 0 and vy > 0 and abs(uy) <= 1e-6 * ux and abs(vx) <= 1e-6 * vy
+
+
+def conferir_para_o_gpkg(imagem, arquivo):
+    """Devolve (formato, (largura, altura)) se a imagem pode ir inteira para dentro do
+    GeoPackage; senao levanta NaoVaiParaOGpkg com o motivo."""
+    formato = _formato_no_gpkg(arquivo)
+    pixels = dimensoes(arquivo)
+    if formato is None or not pixels or not all(pixels):
+        raise NaoVaiParaOGpkg(MOTIVO_DO_FORMATO)
+    if not _alinhada_e_de_pe(imagem):
+        raise NaoVaiParaOGpkg(MOTIVO_DO_GIRO)
+    if pixels[0] * pixels[1] > LIMITE_DE_PIXELS:
+        raise NaoVaiParaOGpkg("ela é grande demais para ir dentro do .gpkg (%d milhões de "
+                              "pixels)" % round(pixels[0] * pixels[1] / 1e6))
+    return formato, tuple(pixels)
+
+
+def gravar_imagem_no_gpkg(caminho_gpkg, tabela, arquivo, imagem, epsg):
+    """Guarda a imagem ligada DENTRO do GeoPackage: uma tabela de tiles com UM pedaco, os
+    bytes do proprio arquivo (JPEG ou PNG, o que o formato aceita), do tamanho da imagem,
+    ocupando o quadro dela no desenho. Levanta NaoVaiParaOGpkg se ela nao cabe, e deixa o
+    arquivo como estava. Conferido no QGIS 3.44 e 4.2: abre no lugar certo, pixel a pixel
+    igual ao original."""
+    _formato, (largura, altura) = conferir_para_o_gpkg(imagem, arquivo)
+    xmin, ymin, xmax, ymax = caixa = extensao(imagem)
+    with open(arquivo, "rb") as fp:
+        dados = fp.read()
+    with closing(sqlite3.connect(caminho_gpkg)) as con:
+        with con:                                 # tudo ou nada
+            _criar_tabela_de_tiles(
+                con, tabela, "Imagem do desenho do AutoCAD (%s)" % os.path.basename(arquivo),
+                epsg, caixa, caixa, 1, 1, largura, altura,
+                (xmax - xmin) / largura, (ymax - ymin) / altura)
+            con.execute('INSERT INTO "%s" (zoom_level, tile_column, tile_row, tile_data) '
+                        "VALUES (0, 0, 0, ?)" % tabela, (dados,))
+
+
+# ---------------------------------------------------------------------------
 # Figuras coladas no desenho (OLE2FRAME)
 # ---------------------------------------------------------------------------
 
@@ -258,28 +380,12 @@ def gravar_figura_no_gpkg(caminho_gpkg, tabela, pixels, caixa, epsg):
     mosaico = np.zeros((linhas * lado, colunas * lado, 4), dtype=np.uint8)
     mosaico[:altura, :largura, :3] = pixels[..., :3]
     mosaico[:altura, :largura, 3] = 255
-    agora = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
     with closing(sqlite3.connect(caminho_gpkg)) as con:
         with con:                                 # tudo ou nada
-            _garantir_tabelas_de_tiles(con)
-            _garantir_sistema(con, epsg)
-            con.execute('CREATE TABLE "%s" (id INTEGER PRIMARY KEY AUTOINCREMENT, '
-                        "zoom_level INTEGER NOT NULL, tile_column INTEGER NOT NULL, "
-                        "tile_row INTEGER NOT NULL, tile_data BLOB NOT NULL, "
-                        "UNIQUE (zoom_level, tile_column, tile_row))" % tabela)
-            con.execute("INSERT INTO gpkg_contents (table_name, data_type, identifier, "
-                        "description, last_change, min_x, min_y, max_x, max_y, srs_id) "
-                        "VALUES (?, 'tiles', ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (tabela, tabela, "Figura colada no desenho do AutoCAD", agora,
-                         xmin, ymin, xmax, ymax, int(epsg)))
-            con.execute("INSERT INTO gpkg_tile_matrix_set (table_name, srs_id, min_x, min_y, "
-                        "max_x, max_y) VALUES (?, ?, ?, ?, ?, ?)",
-                        (tabela, int(epsg), xmin, ymax - linhas * lado * py,
-                         xmin + colunas * lado * px, ymax))
-            con.execute("INSERT INTO gpkg_tile_matrix (table_name, zoom_level, matrix_width, "
-                        "matrix_height, tile_width, tile_height, pixel_x_size, pixel_y_size) "
-                        "VALUES (?, 0, ?, ?, ?, ?, ?, ?)",
-                        (tabela, colunas, linhas, lado, lado, px, py))
+            _criar_tabela_de_tiles(
+                con, tabela, "Figura colada no desenho do AutoCAD", epsg, caixa,
+                (xmin, ymax - linhas * lado * py, xmin + colunas * lado * px, ymax),
+                colunas, linhas, lado, lado, px, py)
             for linha in range(linhas):                # a linha 0 e a de cima
                 for coluna in range(colunas):
                     pedaco = mosaico[linha * lado:(linha + 1) * lado,
@@ -287,6 +393,32 @@ def gravar_figura_no_gpkg(caminho_gpkg, tabela, pixels, caixa, epsg):
                     con.execute('INSERT INTO "%s" (zoom_level, tile_column, tile_row, '
                                 "tile_data) VALUES (0, ?, ?, ?)" % tabela,
                                 (coluna, linha, png(pedaco)))
+
+
+def _criar_tabela_de_tiles(con, tabela, descricao, epsg, caixa, caixa_da_matriz, colunas,
+                           linhas, largura, altura, px, py):
+    """Cria a tabela de pedacos e registra nela, no sistema `epsg`, o que o GeoPackage exige:
+    a extensao do conteudo (`caixa`) em gpkg_contents, a da grade inteira em
+    gpkg_tile_matrix_set e o tamanho e o pixel do unico nivel de zoom (0) em gpkg_tile_matrix.
+    Cabe a quem chama inserir os pedacos."""
+    agora = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    _garantir_tabelas_de_tiles(con)
+    _garantir_sistema(con, epsg)
+    con.execute('CREATE TABLE "%s" (id INTEGER PRIMARY KEY AUTOINCREMENT, '
+                "zoom_level INTEGER NOT NULL, tile_column INTEGER NOT NULL, "
+                "tile_row INTEGER NOT NULL, tile_data BLOB NOT NULL, "
+                "UNIQUE (zoom_level, tile_column, tile_row))" % tabela)
+    con.execute("INSERT INTO gpkg_contents (table_name, data_type, identifier, "
+                "description, last_change, min_x, min_y, max_x, max_y, srs_id) "
+                "VALUES (?, 'tiles', ?, ?, ?, ?, ?, ?, ?, ?)",
+                (tabela, tabela, descricao, agora, *caixa, int(epsg)))
+    con.execute("INSERT INTO gpkg_tile_matrix_set (table_name, srs_id, min_x, min_y, "
+                "max_x, max_y) VALUES (?, ?, ?, ?, ?, ?)",
+                (tabela, int(epsg), *caixa_da_matriz))
+    con.execute("INSERT INTO gpkg_tile_matrix (table_name, zoom_level, matrix_width, "
+                "matrix_height, tile_width, tile_height, pixel_x_size, pixel_y_size) "
+                "VALUES (?, 0, ?, ?, ?, ?, ?, ?)",
+                (tabela, colunas, linhas, largura, altura, px, py))
 
 
 def _garantir_tabelas_de_tiles(con):

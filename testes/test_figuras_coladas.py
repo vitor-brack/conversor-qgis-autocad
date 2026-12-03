@@ -138,11 +138,13 @@ def test_sem_a_caixinha_das_imagens_a_tabela_fica_de_fora(dxf):
     assert tabelas_de_imagem(gpkg) == []
 
 
-def test_a_tabela_so_vai_com_a_camada_dela_marcada(dxf):
-    sem, _ = converter(dxf, "quatro_sem.gpkg", camadas={"Outra"})
-    assert tabelas_de_imagem(sem) == []
-    com, _ = converter(dxf, "quatro_com.gpkg", camadas={"0"})
-    assert tabelas_de_imagem(com) == ["0_Figura"]
+def test_a_tabela_nao_depende_mais_da_camada_marcada(dxf):
+    # as imagens saem das camadas: quem escolhe e a linha "Imagens" da lista (ver
+    # test_escolher_imagens.py), e sem escolha a tabela vai, qualquer que seja a camada
+    outra, _ = converter(dxf, "quatro_outra.gpkg", camadas={"Outra"})
+    assert tabelas_de_imagem(outra) == ["0_Figura"]
+    nenhuma, _ = converter(dxf, "quatro_nenhuma.gpkg", camadas={"0"}, imagens_escolhidas=set())
+    assert tabelas_de_imagem(nenhuma) == []
 
 
 def test_shapefile_leva_a_tabela_em_png_com_arquivo_de_mundo(dxf):

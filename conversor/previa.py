@@ -36,17 +36,21 @@ outro (ver _grupos_dos_textos).
 """
 import collections
 import itertools
+import os
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import cad_ezdxf, convert, dxf_estilo, fora_da_area
+from . import cad_ezdxf, convert, dxf_estilo, dxf_extras, fora_da_area, imagens_cad
 
 GEOMETRIA = ("ponto", "linha", "area")
 ORDEM = ("ponto", "linha", "area", "texto", "hachura", "imagem")
 ROTULOS = {"ponto": ("ponto", "pontos"), "linha": ("linha", "linhas"),
            "area": ("área", "áreas"), "texto": ("texto", "textos"),
-           "hachura": ("hachura", "hachuras"), "imagem": ("figura", "figuras")}
+           "hachura": ("hachura", "hachuras"), "imagem": ("imagem", "imagens")}
+NOME_DAS_IMAGENS = "Imagens"
+COR_DAS_IMAGENS = "#6c7a89"          # a amostra da linha das imagens na lista (cinza azulado)
 
 
 class _Resumo:
@@ -199,9 +203,25 @@ class Imagem:
     """Uma figura colada no desenho (a tabela de areas do desenho real), no retangulo
     `caixa`. `piramide` e a figura e as reducoes dela pela metade: de longe se desenha
     a reducao do tamanho da tela, e a figura nao vira chuvisco."""
-    camada: str
+    camada: str                    # a linha "Imagens" da lista (ver ItemDeImagem)
     caixa: tuple                   # (xmin, ymin, xmax, ymax)
     piramide: list                 # [HxWx3 uint8, H/2 x W/2 x 3, ...]
+    chave: str = ""                # o id dela (imagens_cad.id_da_figura)
+    camada_cad: str = ""           # a camada do AutoCAD em que ela esta
+
+
+@dataclass
+class ItemDeImagem:
+    """Uma imagem do desenho como a lista a mostra: uma cor dentro da camada "Imagens". Pode
+    ser uma figura colada (desenhada na previa) ou uma imagem ligada a um arquivo (so contada:
+    a previa nao a desenha). `id` e o que a conversao entende (imagens_cad.id_da_figura e
+    id_da_imagem); `caixa` e onde ela fica, ou None se a previa nao a desenha."""
+    id: str
+    rotulo: str
+    camada_cad: str
+    caixa: tuple
+    oculta: bool
+    chave: tuple = None            # (camada "Imagens", cor): a chave da linha dela na lista
 
 
 @dataclass
@@ -246,8 +266,14 @@ class Grupo:
 
 class Previa:
     def __init__(self, camadas, formas, caixa_area, fora_total, distancia_fora, unidades=(),
-                 grupos=None, hachuras=(), trechos=None, textos=(), imagens=()):
+                 grupos=None, hachuras=(), trechos=None, textos=(), imagens=(),
+                 nome_das_imagens=None, itens_de_imagem=()):
         self.camadas = camadas
+        # as imagens do desenho (figuras coladas e ligadas a arquivo) saem das camadas do
+        # AutoCAD e formam a camada `nome_das_imagens`, uma cor por imagem
+        self.nome_das_imagens = nome_das_imagens
+        self.itens_de_imagem = list(itens_de_imagem)
+        self.imagens_por_chave = {i.chave: i for i in self.itens_de_imagem}
         self.unidades = list(unidades)     # uma por camada e cor
         self.grupos = grupos or {}         # id do grupo -> Grupo
         self.hachuras = list(hachuras)     # na ordem em que o AutoCAD as desenha
@@ -715,9 +741,8 @@ def ler(caminho_dxf, registrar=None):
         return _montar(coleta)
     # as hachuras, os textos e as figuras do ezdxf sao os do espaco do modelo
     imagens = _imagens_do_ezdxf(desenho_ez)
-    for imagem in imagens:
-        modelo.contagem[imagem.camada]["imagem"] += 1
-    return _montar(coleta, hachuras, _textos_do_ezdxf(desenho_ez, ordem), imagens, textos_gdal)
+    return _montar(coleta, hachuras, _textos_do_ezdxf(desenho_ez, ordem), imagens, textos_gdal,
+                   _imagens_ligadas(caminho_dxf))
 
 
 def _familia(f):
@@ -764,8 +789,55 @@ def _imagens_do_ezdxf(desenho):
             h, w = (a.shape[0] // 2) * 2, (a.shape[1] // 2) * 2
             a = a[:h, :w]
             piramide.append(a[0::2, 0::2] & a[1::2, 0::2] & a[0::2, 1::2] & a[1::2, 1::2])
-        imagens.append(Imagem(i["camada"], tuple(float(v) for v in i["caixa"]), piramide))
+        imagens.append(Imagem(i["camada"], tuple(float(v) for v in i["caixa"]), piramide,
+                              chave=imagens_cad.id_da_figura(i, len(imagens)),
+                              camada_cad=i["camada"]))
     return imagens
+
+
+BLOCO_DA_BUSCA = 8 << 20
+# a entidade IMAGE: o codigo de grupo 0 e, na linha de baixo, o nome dela. Procurar so a
+# palavra nao serve: o DXF que vem de um DWG cita IMAGEDEF e AcDbRasterImage numa tabela de
+# classes mesmo sem imagem nenhuma.
+_ENTIDADE_IMAGE = re.compile(rb"\n[ \t]*0[ \t]*\r?\n[ \t]*IMAGE[ \t]*\r?\n")
+
+
+def _tem_imagem_ligada(caminho_dxf):
+    """O DXF tem alguma entidade IMAGE? Uma passada barata pelos bytes, para nao ler o
+    desenho inteiro em busca do que quase nunca esta la."""
+    try:
+        with open(caminho_dxf, "rb") as fp:
+            resto = b""
+            while True:
+                bloco = fp.read(BLOCO_DA_BUSCA)
+                if not bloco:
+                    return False
+                janela = resto + bloco
+                if _ENTIDADE_IMAGE.search(janela):
+                    return True
+                resto = janela[-64:]                 # o registro pode cair na divisa
+    except OSError:
+        return False
+
+
+def _imagens_ligadas(caminho_dxf):
+    """[ItemDeImagem] das imagens ligadas a um arquivo (IMAGE), do espaco do modelo, na ordem
+    em que a conversao as le (dxf_extras.ler). Sem caixa: a previa nao as desenha."""
+    if not _tem_imagem_ligada(caminho_dxf):
+        return []
+    extras = dxf_extras.ler(caminho_dxf)
+    if not extras["imagens"]:
+        return []
+    escondidas = dxf_estilo.camadas_ocultas(caminho_dxf)
+    itens = []
+    for n, imagem in enumerate(extras["imagens"]):
+        arquivo = extras["arquivos"].get(imagem["definicao"]) or ""
+        nome = os.path.basename(arquivo.replace("\\", "/")) or "imagem sem arquivo"
+        camada = imagem.get("camada") or "0"
+        itens.append(ItemDeImagem(imagens_cad.id_da_imagem(imagem, n),
+                                  "%s (camada %s)" % (nome, camada), camada, None,
+                                  camada in escondidas))
+    return itens
 
 
 @dataclass
@@ -829,7 +901,7 @@ def _grupos_dos_textos(textos, textos_gdal, grupos):
     return sum(len(lista) for chave, lista in entidades.items() if chave not in ligadas)
 
 
-def _montar(coleta, hachuras=(), textos=(), imagens=(), textos_gdal=()):
+def _montar(coleta, hachuras=(), textos=(), imagens=(), textos_gdal=(), ligadas=()):
     # area principal: vertices de pontos, linhas e areas de todas as camadas
     todos = [v for (_c, tipo, vetores, _cor, _o, _f) in coleta.feicoes
              if tipo in GEOMETRIA for v in vetores]
@@ -916,12 +988,13 @@ def _montar(coleta, hachuras=(), textos=(), imagens=(), textos_gdal=()):
         if caixa_area and fora_da_area.vertices_fora(t.xy, caixa_area).all():
             continue
         somar_caixa(t.camada, t.cor, False, t.xy)
+    itens = []                     # as imagens como a lista as mostra (ver ItemDeImagem)
     for i in imagens:
         cantos = np.array([(i.caixa[0], i.caixa[1]), (i.caixa[2], i.caixa[3])])
-        if caixa_area and fora_da_area.vertices_fora(cantos, caixa_area).all():
-            continue
-        _juntar(bbox, i.camada, i.caixa)
-        _juntar(bbox_visivel, i.camada, i.caixa)
+        longe = bool(caixa_area and fora_da_area.vertices_fora(cantos, caixa_area).all())
+        itens.append(ItemDeImagem(i.chave, "Figura colada (camada %s)" % i.camada_cad,
+                                  i.camada_cad, None if longe else i.caixa, False))
+    itens.extend(ligadas)
 
     # as linhas como se veem: cada Grupo conta uma vez (ver Camada.contagem_vista)
     vistos = collections.defaultdict(set)          # (camada, cor, tipo) -> ids de grupo
@@ -966,8 +1039,50 @@ def _montar(coleta, hachuras=(), textos=(), imagens=(), textos_gdal=()):
                 bbox=bbox_cor.get((camada.nome, cor)), n_ocultas=n_ocultas,
                 bbox_visivel=bbox_cor_visivel.get((camada.nome, cor)),
                 contagem_vista=contagem_vista(contagem, camada.nome, (cor,))))
+    nome_das_imagens = None
+    if itens:
+        nome_das_imagens = _montar_as_imagens(itens, imagens, camadas, unidades)
     return Previa(camadas, dict(formas), caixa_area, sum(fora.values()), distancia, unidades,
-                  grupos=grupos, hachuras=hachuras, textos=textos, imagens=imagens)
+                  grupos=grupos, hachuras=hachuras, textos=textos, imagens=imagens,
+                  nome_das_imagens=nome_das_imagens, itens_de_imagem=itens)
+
+
+def _montar_as_imagens(itens, imagens, camadas, unidades):
+    """Poe a camada das imagens no topo de `camadas` e uma cor dela (Unidade) por imagem em
+    `unidades`; devolve o nome da camada. Ela nao se chama como nenhuma camada do desenho (o
+    AutoCAD nao diferencia maiusculas), e as figuras desenhadas passam a ser dela."""
+    tomados = {c.nome.casefold() for c in camadas}
+    nome, n = NOME_DAS_IMAGENS, 1
+    while nome.casefold() in tomados:
+        n += 1
+        nome = ("%s (do desenho)" % NOME_DAS_IMAGENS if n == 2
+                else "%s (do desenho %d)" % (NOME_DAS_IMAGENS, n - 1))
+    cores = []
+    for numero, item in enumerate(itens):
+        # a "cor" so identifica a imagem dentro da camada (a lista pinta a amostra de cinza)
+        cor = "#%06x" % (0x6c7a89 + numero)
+        cores.append(cor)
+        item.chave = (nome, cor)
+        unidades.append(Unidade(
+            camada=nome, cor=cor, rotulo=item.rotulo, oculta=item.oculta,
+            contagem={"imagem": 1}, bbox=item.caixa, n_ocultas=int(item.oculta),
+            bbox_visivel=None if item.oculta else item.caixa, contagem_vista={"imagem": 1}))
+    for imagem in imagens:
+        imagem.camada = nome
+    caixas = [i.caixa for i in itens if i.caixa]
+    visiveis = [i.caixa for i in itens if i.caixa and not i.oculta]
+
+    def reunir(lista):
+        if not lista:
+            return None
+        return (min(c[0] for c in lista), min(c[1] for c in lista),
+                max(c[2] for c in lista), max(c[3] for c in lista))
+    camadas.insert(0, Camada(
+        nome=nome, cor=COR_DAS_IMAGENS, oculta=all(i.oculta for i in itens),
+        contagem={"imagem": len(itens)}, bbox=reunir(caixas),
+        n_ocultas=sum(1 for i in itens if i.oculta), bbox_visivel=reunir(visiveis),
+        cores=tuple(cores), contagem_vista={"imagem": len(itens)}))
+    return nome
 
 
 def _juntar(caixas, camada, b):

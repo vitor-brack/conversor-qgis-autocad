@@ -563,11 +563,20 @@ class PainelCamadas(ttk.LabelFrame):
         self._camadas.update({u.chave: u for u in p.unidades})
         self._nome_cor = {}
         for camada, unidades in self._unidades_de.items():
+            if camada == p.nome_das_imagens:        # cada imagem tem o nome dela, nao o de uma cor
+                self._nome_cor.update({u.chave: u.rotulo for u in unidades})
+                continue
             nomes = [dxf_estilo.nome_para_ler(u.cor) for u in unidades]
             for u, nome in zip(unidades, nomes):
                 # duas cores parecidas na mesma camada: o codigo desempata
                 self._nome_cor[u.chave] = (nome if nomes.count(nome) == 1
                                            else "%s (%s)" % (nome, u.cor))
+
+    def _das_imagens(self, chave):
+        """A chave e a da camada das imagens ou a de uma imagem dentro dela."""
+        nome = self.previa.nome_das_imagens
+        return nome is not None and (chave == nome
+                                     or (isinstance(chave, tuple) and chave[0] == nome))
 
     def nome_da_cor(self, chave):
         """Como a cor (camada, cor) se chama na lista: "azul", "marrom"..."""
@@ -637,7 +646,9 @@ class PainelCamadas(ttk.LabelFrame):
             alvo = self._alvo(chave)
             cores = [k for k in alvo if k in self.cores_marcadas]
             if len(cores) > 2:
-                partes.append("%d de %d cores" % (len(cores), len(alvo)))
+                partes.append("%d de %d %s" % (len(cores), len(alvo),
+                                               "imagens" if self._das_imagens(chave)
+                                               else "cores"))
             elif cores:
                 partes.append("só " + " e ".join(self.nome_da_cor(k) for k in cores))
         linhas, textos = self._escolhidas_em(chave, fora_das_marcadas=True)
@@ -655,6 +666,8 @@ class PainelCamadas(ttk.LabelFrame):
     def cores_da_amostra(self, chave):
         """As cores da amostra ao lado da caixa: as da camada (ate MAX_AMOSTRAS, a mais usada
         primeiro), ou a da cor."""
+        if self._das_imagens(chave):
+            return [previa.COR_DAS_IMAGENS]                 # a "cor" delas so as identifica
         if isinstance(chave, tuple):
             return [chave[1]]
         return [u.cor for u in self._cores_que_mostra(chave)][:MAX_AMOSTRAS]
@@ -775,8 +788,11 @@ class PainelCamadas(ttk.LabelFrame):
 
     def _atualizar_resumo(self):
         """O que vai para a conversao, numa frase."""
-        inteiras = self.marcadas
-        partes_de = {k[0] for k in self.cores_marcadas} - inteiras
+        # as imagens contam a parte: "2 imagens", e nao "1 camada inteira"
+        imagens = sum(1 for k in self.cores_marcadas if self._das_imagens(k))
+        inteiras = {c for c in self.marcadas if not self._das_imagens(c)}
+        partes_de = {k[0] for k in self.cores_marcadas
+                     if not self._das_imagens(k)} - inteiras
         linhas = textos = 0
         for gid in self.escolhidas:
             g = self.previa.grupos[gid]
@@ -785,7 +801,7 @@ class PainelCamadas(ttk.LabelFrame):
                     linhas += 1
                 else:
                     textos += 1
-        if not (inteiras or partes_de or linhas or textos):
+        if not (inteiras or partes_de or linhas or textos or imagens):
             self.resumo.set("Nada escolhido ainda: marque as camadas na lista ou clique no "
                             "desenho.")
             return
@@ -798,6 +814,8 @@ class PainelCamadas(ttk.LabelFrame):
                 len(partes_de), "camada" if len(partes_de) == 1 else "camadas"))
         if linhas or textos:
             partes.append("%s no desenho" % contar_escolhidas(linhas, textos))
+        if imagens:
+            partes.append(quantos(imagens, "imagem", "imagens"))
         frase = partes[0] if len(partes) == 1 else "%s e %s" % (", ".join(partes[:-1]),
                                                                   partes[-1])
         self.resumo.set("Vai para a conversão: %s." % frase)
@@ -811,10 +829,17 @@ class PainelCamadas(ttk.LabelFrame):
             tirar = {k for k in self.cores_marcadas if self._camadas[k].oculta}
             self.cores_marcadas -= tirar
             avisos = []
-            if tirar:
-                n = len({k[0] for k in tirar})
+            tirar_imagens = {k for k in tirar if self._das_imagens(k)}
+            tirar_camadas = tirar - tirar_imagens
+            if tirar_camadas:
+                n = len({k[0] for k in tirar_camadas})
                 avisos.append("%s no AutoCAD %s."
                               % (quantos(n, "camada desligada", "camadas desligadas"),
+                                 forma(n, "foi desmarcada", "foram desmarcadas")))
+            if tirar_imagens:                   # as imagens nao sao camada: tem frase propria
+                n = len(tirar_imagens)
+                avisos.append("%s em camada desligada no AutoCAD %s."
+                              % (quantos(n, "imagem", "imagens"),
                                  forma(n, "foi desmarcada", "foram desmarcadas")))
             sumidas = {g for g in self.escolhidas if self.previa.grupos[g].oculta}
             self.escolhidas -= sumidas
@@ -912,9 +937,16 @@ class PainelCamadas(ttk.LabelFrame):
             texto = "%s: %s." % (nome, item.resumo() or "vazia")
             if item.oculta:
                 texto += " Desligada no AutoCAD: só vai se marcar a caixa."
-            if (item.tem_desenho and not item.tem_geometria
+            if self._das_imagens(chave):
+                varias = (chave == self.previa.nome_das_imagens
+                          and len(self._unidades_de[chave]) > 1)
+                texto += (" O clique no desenho não escolhe imagens: marque a caixa para levar "
+                          "todas, ou abra a linha pela setinha e marque só as que quer."
+                          if varias else
+                          " O clique no desenho não escolhe imagens: marque a caixa para levá-la.")
+            elif (item.tem_desenho and not item.tem_geometria
                     and not item.contagem.get("texto")):
-                texto += " O clique no desenho não escolhe hachuras e figuras: vão com a caixa."
+                texto += " O clique no desenho não escolhe hachuras: vão com a caixa."
             self.detalhe.set(texto)
         self._renderizar()
 
@@ -1167,20 +1199,25 @@ class PainelCamadas(ttk.LabelFrame):
         `cores` ({camada: {cores}}) so tem as camadas pela metade (algumas cores marcadas): a
         camada inteira vai sem filtro, ou None se nenhuma esta pela metade. `separar_por_cor`
         sao as camadas de mais de uma cor que a opcao "uma camada do QGIS para cada cor"
-        divide na saida."""
+        divide na saida. `imagens` sao os ids das imagens marcadas na linha das imagens
+        (imagens_cad.id_da_figura e id_da_imagem) e `total_de_imagens` quantas o desenho tem."""
         caixa = None
         if self.previa is None:
             return {"camadas": set(), "cores": None, "separar_por_cor": set(), "feicoes": set(),
-                    "linhas": 0, "textos": 0, "dxf": self.dxf_pronto, "caixa": None}
+                    "linhas": 0, "textos": 0, "dxf": self.dxf_pronto, "caixa": None,
+                    "imagens": set(), "total_de_imagens": 0}
         if self.previa.fora_total and self.ignorar_fora.get():
             caixa = self.previa.caixa_area
         feicoes = {f for g in self.escolhidas for f in self.previa.grupos[g].fids}
         linhas, textos = self._contagem_escolhidas()
-        camadas = {k[0] for k in self.cores_marcadas}
+        # as imagens nao sao camada do AutoCAD: vao a parte, pelo id de cada uma
+        imagens = {self.previa.imagens_por_chave[k].id for k in self.cores_marcadas
+                   if self._das_imagens(k)}
+        camadas = {k[0] for k in self.cores_marcadas if not self._das_imagens(k)}
         inteiras = self.marcadas
         cores = {}
         for camada, cor in self.cores_marcadas:
-            if camada not in inteiras:
+            if camada not in inteiras and not self._das_imagens(camada):
                 cores.setdefault(camada, set()).add(cor)
         dividir = set()
         if self.separar_por_cor.get():
@@ -1190,7 +1227,8 @@ class PainelCamadas(ttk.LabelFrame):
             dividir = {c for c in tocadas if len(self._unidades_de.get(c, ())) > 1}
         return {"camadas": camadas, "cores": cores or None, "separar_por_cor": dividir,
                 "feicoes": feicoes, "linhas": linhas, "textos": textos,
-                "dxf": self.dxf_pronto, "caixa": caixa}
+                "dxf": self.dxf_pronto, "caixa": caixa, "imagens": imagens,
+                "total_de_imagens": len(self.previa.itens_de_imagem)}
 
     @property
     def pronto(self):

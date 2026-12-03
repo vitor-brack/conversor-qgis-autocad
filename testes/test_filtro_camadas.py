@@ -68,16 +68,19 @@ def test_folha_de_impressao_so_entra_se_o_desenho_so_tem_ela(camadas_dxf):
         converter(so_papel, pasta, "f.gpkg", camadas={"OutraCamada"})
 
 
-def test_imagem_e_hachura_so_da_camada_escolhida(tmp_path):
+def test_hachura_so_da_camada_escolhida_e_a_imagem_nao_depende_dela(tmp_path):
     dxf, _ = gerar_carimbo.gerar(str(tmp_path / "carimbo"))
     res, camadas = converter(dxf, tmp_path, "g.gpkg", camadas={"Carimbo"})
-    assert res["imagens"] == 0, "a imagem esta na camada Logo, desmarcada -> %d" % res["imagens"]
     assert not [c for c in camadas if c.startswith("Logo")], \
         "nada da camada Logo (hachura, texto) -> %s" % camadas
+    assert res["imagens"] == 1, \
+        "a imagem esta na camada Logo, desmarcada, mas as imagens saem das camadas -> %d" \
+        % res["imagens"]
     res, camadas = converter(dxf, tmp_path, "h.gpkg", camadas={"Logo"})
-    assert res["imagens"] == 1, "marcando a Logo, a imagem que existe vem -> %d" % res["imagens"]
     assert "Logo_Hachura" in camadas and not [c for c in camadas if c.startswith("Carimbo")], \
-        "e a hachura dela, sem o carimbo -> %s" % camadas
+        "a hachura dela, sem o carimbo -> %s" % camadas
+    res, _ = converter(dxf, tmp_path, "h2.gpkg", camadas={"Logo"}, imagens_escolhidas=set())
+    assert res["imagens"] == 0, "escolhendo nenhuma imagem, nenhuma vai -> %d" % res["imagens"]
 
 
 def test_nenhuma_camada_escolhida_e_erro_claro(camadas_dxf):

@@ -798,7 +798,7 @@ def cad_para_qgis(entrada, saida, epsg_origem, formato="GPKG", epsg_destino=None
                   gerar_projeto=True, incluir_imagens=True, camadas=None,
                   descartar_fora_da_caixa=None, dxf_pronto=None, cores=None,
                   separar_por_cor=None, sem_textos_e_hachuras=False,
-                  feicoes_escolhidas=None, registrar=print):
+                  feicoes_escolhidas=None, imagens_escolhidas=None, registrar=print):
     """Converte um DXF/DWG em GPKG, Shapefile ou GeoJSON.
 
     A saida e separada por camada do AutoCAD (opcional) e por tipo: pontos,
@@ -808,8 +808,8 @@ def cad_para_qgis(entrada, saida, epsg_origem, formato="GPKG", epsg_destino=None
     dados e reproduzindo a aparencia do desenho -- ver qgis_project.py.
 
     `camadas` e o conjunto de camadas do AutoCAD a converter (None = todas):
-    o que esta em outra camada nao entra, seja linha, ponto, texto, hachura ou
-    imagem. `descartar_fora_da_caixa` e uma caixa (xmin, ymin, xmax, ymax) nas
+    o que esta em outra camada nao entra, seja linha, ponto, texto ou hachura. As imagens
+    nao dependem da camada: ver `imagens_escolhidas`. `descartar_fora_da_caixa` e uma caixa (xmin, ymin, xmax, ymax) nas
     coordenadas do desenho: a feicao com todos os vertices fora dela fica de
     fora (ver fora_da_area.py). `dxf_pronto` e um DXF ja convertido do .dwg, que
     evita chamar o ODA de novo (e e de quem o passou: nao e apagado aqui). Sem ele,
@@ -828,6 +828,11 @@ def cad_para_qgis(entrada, saida, epsg_origem, formato="GPKG", epsg_destino=None
     uma, como as linhas e os textos que se clica no desenho. Elas entram alem das `camadas` e
     passam por cima do filtro de camadas e do de cor (as hachuras so entram pela camada). Os
     ids so servem para o mesmo DXF que a previa leu.
+
+    `imagens_escolhidas` sao as imagens a levar (None = todas), pelos ids que a previa da
+    (imagens_cad.id_da_figura e id_da_imagem): a figura colada e a imagem ligada a um arquivo.
+    Elas saem das camadas do AutoCAD: escolher uma camada nao leva as imagens dela. Sem
+    `incluir_imagens` nenhuma vai, seja qual for a escolha.
     """
     separar_por_cor = set(separar_por_cor or ())
     escolhidas = {int(f) for f in (feicoes_escolhidas or ())}
@@ -846,7 +851,7 @@ def cad_para_qgis(entrada, saida, epsg_origem, formato="GPKG", epsg_destino=None
             entrada, copia_do_dwg or dxf_pronto or entrada, saida, epsg_origem, formato,
             epsg_destino, separar_por_camada, poli_fechada_como_poligono, gerar_projeto,
             incluir_imagens, camadas, descartar_fora_da_caixa, cores, separar_por_cor,
-            sem_textos_e_hachuras, escolhidas, registrar)
+            sem_textos_e_hachuras, escolhidas, imagens_escolhidas, registrar)
     finally:
         # a copia do desenho do cliente que o ODA fez no TEMP (a do painel, nao: e dele)
         if copia_do_dwg:
@@ -856,7 +861,7 @@ def cad_para_qgis(entrada, saida, epsg_origem, formato="GPKG", epsg_destino=None
 def _converter_dxf(entrada, caminho_dxf, saida, epsg_origem, formato, epsg_destino,
                    separar_por_camada, poli_fechada_como_poligono, gerar_projeto,
                    incluir_imagens, camadas, descartar_fora_da_caixa, cores, separar_por_cor,
-                   sem_textos_e_hachuras, escolhidas, registrar):
+                   sem_textos_e_hachuras, escolhidas, imagens_escolhidas, registrar):
     """O resto de cad_para_qgis, com o DXF na mao (`caminho_dxf`). `entrada` e o arquivo que a
     pessoa escolheu (.dxf ou .dwg): as imagens do desenho se procuram junto dele."""
     epsg_destino = int(epsg_destino or epsg_origem)
@@ -866,8 +871,9 @@ def _converter_dxf(entrada, caminho_dxf, saida, epsg_origem, formato, epsg_desti
 
     # o que o GDAL nao entrega: largura dos quadros de MTEXT e as imagens
     extras = dxf_extras.ler(caminho_dxf)
-    if camadas is not None:
-        extras["imagens"] = [i for i in extras["imagens"] if i.get("camada") in camadas]
+    if imagens_escolhidas is not None:
+        extras["imagens"] = [i for n, i in enumerate(extras["imagens"])
+                             if imagens_cad.id_da_imagem(i, n) in imagens_escolhidas]
     fora_da_caixa = 0
     sem_texto_hachura = 0            # textos e hachuras deixados de fora a pedido
 
@@ -1150,18 +1156,21 @@ def _converter_dxf(entrada, caminho_dxf, saida, epsg_origem, formato, epsg_desti
 
     # ---- imagens
     camadas_imagem = []
+    # os nomes das tabelas da saida: camadas de dados, imagens ligadas e figuras coladas
+    # dividem o mesmo arquivo (o .gpkg) e nao podem repetir nome
+    usados = {c["nome"] for c in camadas_projeto}
     if incluir_imagens and extras["imagens"]:
         camadas_imagem = _exportar_imagens(extras, entrada, caminho_dxf, caminho_qgs,
                                            epsg_origem, transformador, caixa, registrar,
-                                           dxf_estilo.camadas_ocultas(caminho_dxf))
-        gerados.extend(c["arquivo"] for c in camadas_imagem)
-    # as figuras coladas no desenho (a tabela de areas do desenho real), que vao junto
-    # com a camada delas
+                                           dxf_estilo.camadas_ocultas(caminho_dxf),
+                                           saida, formato, usados)
+        gerados.extend(c["arquivo"] for c in camadas_imagem if c["arquivo"] not in gerados)
+    # as figuras coladas no desenho (a tabela de areas do desenho real)
     figuras = (desenho or {}).get("figuras") or []
-    if camadas is not None:
-        figuras = [f for f in figuras if f["camada"] in camadas]
+    if imagens_escolhidas is not None:
+        figuras = [f for n, f in enumerate(figuras)
+                   if imagens_cad.id_da_figura(f, n) in imagens_escolhidas]
     if incluir_imagens and figuras:
-        usados = {c["nome"] for c in camadas_projeto + camadas_imagem}
         camadas_figura = _exportar_figuras(figuras, saida, formato, caminho_qgs, epsg_origem,
                                            transformador, caixa, registrar, usados)
         gerados.extend(c["arquivo"] for c in camadas_figura if c["arquivo"] not in gerados)
@@ -1274,8 +1283,15 @@ def _converter_dxf(entrada, caminho_dxf, saida, epsg_origem, formato, epsg_desti
 
 
 def _exportar_imagens(extras, entrada, caminho_dxf, caminho_qgs, epsg_origem,
-                      transformador, caixa, registrar, escondidas=frozenset()):
-    """Copia e georreferencia as imagens do desenho. Devolve as camadas raster.
+                      transformador, caixa, registrar, escondidas=frozenset(),
+                      saida=None, formato=None, usados=None):
+    """Leva as imagens ligadas do desenho para a saida. Devolve as camadas raster.
+
+    No GeoPackage (`formato` "GPKG", em `saida`) cada imagem vai para dentro do arquivo, numa
+    tabela "Imagem_<nome>", se o formato a guardar (ver imagens_cad.conferir_para_o_gpkg); a
+    que nao cabe, e as de Shapefile e GeoJSON, sao copiadas para a pasta "<projeto>_imagens"
+    com o arquivo de mundo que as georreferencia, e o log diz por que ficaram soltas.
+    `usados` guarda os nomes de tabela ja tomados na saida.
 
     Imagem em camada desligada ou congelada (`escondidas`) vem desmarcada e
     nao entra no enquadramento."""
@@ -1285,10 +1301,11 @@ def _exportar_imagens(extras, entrada, caminho_dxf, caminho_qgs, epsg_origem,
     # onde procurar: junto do desenho ORIGINAL (o .dwg), nao do DXF temporario
     pastas = [os.path.dirname(os.path.abspath(entrada)),
               os.path.dirname(os.path.abspath(caminho_dxf))]
+    usados = set() if usados is None else usados
+    no_gpkg = formato == "GPKG" and saida is not None
 
     camadas = []
     faltando = []
-    usados = set()
     for indice, imagem in enumerate(extras["imagens"], 1):
         gravado = extras["arquivos"].get(imagem["definicao"])
         arquivo = imagens_cad.localizar(gravado, pastas)
@@ -1296,27 +1313,50 @@ def _exportar_imagens(extras, entrada, caminho_dxf, caminho_qgs, epsg_origem,
             faltando.append(gravado or "(o desenho não informa o arquivo)")
             continue
         nome = _nome_seguro(os.path.splitext(os.path.basename(arquivo))[0])
-        if nome in usados:
+        if "Imagem_%s" % nome in usados:
             nome = "%s_%d" % (nome, indice)
-        usados.add(nome)
-        try:
-            copia, ext_img = imagens_cad.exportar(imagem, arquivo, pasta_img,
-                                                  epsg_origem, nome)
-        except (OSError, ValueError) as erro:
-            registrar("Aviso: não consegui copiar a imagem %s (%s)."
-                      % (os.path.basename(arquivo), erro))
-            continue
-        cantos = [(ext_img[0], ext_img[1]), (ext_img[2], ext_img[3])]
+        usados.add("Imagem_%s" % nome)
+        oculta = imagem.get("camada") in escondidas
+        motivo = None                                  # por que ficou solta, se ficou
+        if no_gpkg:
+            try:
+                if not os.path.isfile(saida):
+                    raise imagens_cad.NaoVaiParaOGpkg("o .gpkg não tem outros dados")
+                imagens_cad.gravar_imagem_no_gpkg(saida, "Imagem_%s" % nome, arquivo,
+                                                  imagem, epsg_origem)
+            except imagens_cad.NaoVaiParaOGpkg as nao_cabe:
+                motivo = nao_cabe.motivo
+            except Exception as erro:                  # sqlite, disco...: o arquivo solto serve
+                motivo = "não consegui gravar dentro do .gpkg (%s)" % erro
+            else:
+                cantos = imagens_cad.extensao(imagem)
+                camadas.append({
+                    "raster": True, "nome": "Imagem_%s" % nome, "epsg": int(epsg_origem),
+                    "fonte": "GPKG:./%s:Imagem_%s" % (os.path.basename(saida), nome),
+                    "arquivo": saida, "oculta": oculta})
+                registrar("Imagem incluída dentro do .gpkg: %s" % os.path.basename(arquivo))
+        if not no_gpkg or motivo:
+            try:
+                copia, cantos = imagens_cad.exportar(imagem, arquivo, pasta_img,
+                                                     epsg_origem, nome)
+            except (OSError, ValueError) as erro:
+                registrar("Aviso: não consegui copiar a imagem %s (%s)."
+                          % (os.path.basename(arquivo), erro))
+                continue
+            camadas.append({
+                "raster": True, "nome": "Imagem_%s" % nome, "epsg": int(epsg_origem),
+                "fonte": "./" + os.path.relpath(copia, pasta_qgs).replace("\\", "/"),
+                "arquivo": copia, "oculta": oculta})
+            if motivo:
+                registrar("Imagem incluída: %s (ficou solta na pasta %s: %s)."
+                          % (os.path.basename(arquivo), os.path.basename(pasta_img), motivo))
+            else:
+                registrar("Imagem incluída: %s" % os.path.basename(arquivo))
+        cantos = [(cantos[0], cantos[1]), (cantos[2], cantos[3])]
         if transformador:
             cantos = _reprojetar(cantos, transformador)
-        oculta = imagem.get("camada") in escondidas
         if not oculta:
             _estender(caixa, cantos)
-        camadas.append({
-            "raster": True, "nome": "Imagem_%s" % nome, "epsg": int(epsg_origem),
-            "fonte": "./" + os.path.relpath(copia, pasta_qgs).replace("\\", "/"),
-            "arquivo": copia, "oculta": oculta})
-        registrar("Imagem incluída: %s" % os.path.basename(arquivo))
 
     for gravado in faltando:
         registrar("Imagem NÃO encontrada: %s\n"

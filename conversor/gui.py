@@ -647,7 +647,8 @@ class AbaCadParaQgis(ttk.Frame):
             return
 
         camadas = caixa = dxf_pronto = cores = separar_por_cor = feicoes = None
-        n_linhas = n_textos = 0
+        imagens_escolhidas = nome_das_imagens = None     # None: sem a lista, vai tudo
+        n_linhas = n_textos = total_de_imagens = 0
         if self.escolher_camadas.get():
             if not (self.painel.pronto and self.painel.caminho == entrada):
                 messagebox.showwarning(
@@ -661,12 +662,17 @@ class AbaCadParaQgis(ttk.Frame):
                 messagebox.showwarning(
                     "Nenhuma camada marcada",
                     "Marque na lista, ao lado, ao menos uma camada para converter, ou clique "
-                    "numa linha do desenho (ou num texto).")
+                    "numa linha do desenho (ou num texto)."
+                    + (" As imagens vão junto com elas: sozinhas, não bastam."
+                       if escolha["imagens"] else ""))
                 return
             camadas, caixa, dxf_pronto = escolha["camadas"], escolha["caixa"], escolha["dxf"]
             cores, separar_por_cor = escolha["cores"], escolha["separar_por_cor"]
             feicoes, n_linhas = escolha["feicoes"], escolha["linhas"]
             n_textos = escolha.get("textos", 0)
+            imagens_escolhidas = escolha["imagens"]
+            total_de_imagens = escolha["total_de_imagens"]
+            nome_das_imagens = self.painel.previa.nome_das_imagens
 
         self.app.cfg["epsg_cad"] = epsg_origem
         self.app.cfg["formato_saida"] = self.formato.get()
@@ -696,6 +702,9 @@ class AbaCadParaQgis(ttk.Frame):
                               % ("o texto escolhido" if n_textos == 1
                                  else "os %d textos escolhidos" % n_textos,
                                  textos.forma(n_textos, "fica", "ficam")))
+                if imagens_escolhidas is not None:
+                    self._avisar_das_imagens(registrar, imagens_escolhidas, total_de_imagens,
+                                             nome_das_imagens)
                 return convert.cad_para_qgis(
                     entrada=entrada, saida=saida, epsg_origem=epsg_origem,
                     formato=self.formato.get(),
@@ -706,7 +715,8 @@ class AbaCadParaQgis(ttk.Frame):
                     camadas=camadas, descartar_fora_da_caixa=caixa,
                     dxf_pronto=dxf_pronto, cores=cores, separar_por_cor=separar_por_cor,
                     sem_textos_e_hachuras=self.sem_textos.get(),
-                    feicoes_escolhidas=feicoes, registrar=registrar)
+                    feicoes_escolhidas=feicoes, imagens_escolhidas=imagens_escolhidas,
+                    registrar=registrar)
             finally:
                 painel.em_uso -= 1
 
@@ -715,6 +725,24 @@ class AbaCadParaQgis(ttk.Frame):
         except Exception:
             painel.em_uso -= 1            # a thread nem chegou a existir
             raise
+
+    def _avisar_das_imagens(self, registrar, escolhidas, total, nome):
+        """Com a lista ligada, as imagens so vao se marcadas na linha delas, e a opcao "Trazer
+        as imagens do desenho" e o interruptor geral. O log diz o que aconteceu com elas."""
+        n = len(escolhidas)
+        if n and self.imagens.get():
+            registrar("%s na lista." % textos.quantos(n, "imagem escolhida",
+                                                      "imagens escolhidas"))
+        elif n:
+            registrar("Aviso: %s %s de fora, porque a opção \"Trazer as imagens do "
+                      "desenho\" está desmarcada."
+                      % (textos.quantos(n, "imagem escolhida", "imagens escolhidas"),
+                         textos.forma(n, "fica", "ficam")))
+        elif total and self.imagens.get():
+            registrar("Aviso: %s do desenho %s de fora: marque \"%s\" na lista para %s."
+                      % (textos.quantos(total, "imagem", "imagens"),
+                         textos.forma(total, "ficou", "ficaram"), nome,
+                         textos.forma(total, "levá-la", "levá-las")))
 
 
 class App(tk.Tk):

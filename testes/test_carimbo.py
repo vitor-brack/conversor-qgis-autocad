@@ -10,7 +10,9 @@ import json
 import math
 import os
 import shutil
+import sqlite3
 import xml.etree.ElementTree as ET
+from contextlib import closing
 from types import SimpleNamespace
 
 import fiona
@@ -143,8 +145,25 @@ def test_hachuras(conv):
 
 
 # ---------------------------------------------------------------------------
+def test_imagem_vai_para_dentro_do_gpkg(conv):
+    assert not os.path.exists(os.path.join(BASE, "saida", "c_imagens")), \
+        "no GeoPackage a imagem nao fica solta ao lado"
+    with closing(sqlite3.connect(conv.saida)) as con:
+        tabelas = con.execute("SELECT table_name, min_x, min_y, max_x, max_y FROM gpkg_contents "
+                              "WHERE data_type = 'tiles'").fetchall()
+    # quadro de 30 x 10 unidades (60 x 20 pixels de 0,5), canto inferior esquerdo em (310, 110)
+    assert tabelas == [("Imagem_logo_teste", 412310.0, 6711110.0, 412340.0, 6711120.0)], tabelas
+    assert any("NÃO encontrada" in m and "foto_que_nao_existe.jpg" in m for m in conv.log), \
+        "imagem faltante avisada no log"
+    assert conv.res["imagens"] == 1, "uma imagem incluida -> %d" % conv.res["imagens"]
+
+
 def test_imagem(conv):
-    pasta_img = os.path.join(BASE, "saida", "c_imagens")
+    # em Shapefile (e GeoJSON) a imagem continua solta, com o arquivo de mundo ao lado
+    saida_shp = os.path.join(BASE, "saida_shp", "c")
+    convert.cad_para_qgis(conv.dxf, saida_shp, 31982, formato="ESRI Shapefile",
+                          registrar=lambda *_: None)
+    pasta_img = os.path.join(saida_shp, "c_imagens")
     assert os.path.isfile(os.path.join(pasta_img, "logo_teste.png")), \
         "imagem copiada para junto dos dados"
     with open(os.path.join(pasta_img, "logo_teste.pgw")) as fp:
@@ -156,9 +175,6 @@ def test_imagem(conv):
         aux = fp.read()
     assert "<SRS" in aux and "SIRGAS 2000" in aux and "UTM zone 22S" in aux, \
         "sistema de coordenadas ao lado da imagem"
-    assert any("NÃO encontrada" in m and "foto_que_nao_existe.jpg" in m for m in conv.log), \
-        "imagem faltante avisada no log"
-    assert conv.res["imagens"] == 1, "uma imagem incluida -> %d" % conv.res["imagens"]
 
 
 # ---------------------------------------------------------------------------
@@ -176,8 +192,8 @@ def test_projeto_ordem_de_desenho(conv):
     provedores = {e.get("name"): e.get("providerKey") for e in raiz.iter("layer-tree-layer")}
     assert provedores.get("Imagem_logo_teste") == "gdal", "imagem aberta pelo provedor de raster"
     fonte = [m.findtext("datasource") for m in raiz.iter("maplayer") if m.get("type") == "raster"]
-    assert fonte == ["./c_imagens/logo_teste.png"], \
-        "imagem com caminho relativo ao projeto -> %s" % fonte
+    assert fonte == ["GPKG:./c.gpkg:Imagem_logo_teste"], \
+        "imagem aberta de dentro do .gpkg, com caminho relativo ao projeto -> %s" % fonte
 
 
 # ---------------------------------------------------------------------------
