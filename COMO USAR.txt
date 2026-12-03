@@ -1,5 +1,5 @@
 ﻿===========================================================
-  CONVERSOR QGIS <-> AUTOCAD
+  CONVERSOR GEO
 ===========================================================
 
 Para abrir: clique duas vezes em  ConversorGeo.exe
