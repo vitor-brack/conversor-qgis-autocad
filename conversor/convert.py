@@ -1231,7 +1231,7 @@ def _converter_dxf(entrada, caminho_dxf, saida, epsg_origem, formato, epsg_desti
         if projeto:
             gerados.append(projeto)
             registrar("Projeto do QGIS criado: %s" % os.path.basename(projeto))
-            registrar("  -> de dois cliques nesse arquivo para abrir tudo pronto.")
+            registrar("  -> dê dois cliques nesse arquivo para abrir tudo pronto.")
 
     if ignoradas:
         registrar("%d entidades sem geometria aproveitável foram ignoradas."
@@ -1294,7 +1294,7 @@ def _exportar_imagens(extras, entrada, caminho_dxf, caminho_qgs, epsg_origem,
             "raster": True, "nome": "Imagem_%s" % nome, "epsg": int(epsg_origem),
             "fonte": "./" + os.path.relpath(copia, pasta_qgs).replace("\\", "/"),
             "arquivo": copia, "oculta": oculta})
-        registrar("Imagem incluida: %s" % os.path.basename(arquivo))
+        registrar("Imagem incluída: %s" % os.path.basename(arquivo))
 
     for gravado in faltando:
         registrar("Imagem NÃO encontrada: %s\n"
@@ -1343,7 +1343,7 @@ def _exportar_figuras(figuras, saida, formato, caminho_qgs, epsg_origem, transfo
         _estender(caixa, cantos)
         camadas.append({"raster": True, "nome": nome, "epsg": int(epsg_origem),
                         "fonte": fonte, "arquivo": arquivo, "oculta": False})
-        registrar("Figura colada incluida: %s (%d x %d pixels)." % (nome, largura, altura))
+        registrar("Figura colada incluída: %s (%d x %d pixels)." % (nome, largura, altura))
     return camadas
 
 

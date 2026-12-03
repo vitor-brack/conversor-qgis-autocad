@@ -233,7 +233,7 @@ def dwg_para_dxf(caminho_dwg, registrar=None):
             raise ErroDWG(
                 "O ODA File Converter não gerou nenhum DXF a partir de '%s'.\n"
                 "O arquivo pode estar corrompido, protegido por senha, ou não ser "
-                "um DWG valido." % nome)
+                "um DWG válido." % nome)
         return gerados[0]
     except BaseException:
         shutil.rmtree(pasta, ignore_errors=True)

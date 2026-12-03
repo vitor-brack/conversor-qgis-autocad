@@ -355,7 +355,7 @@ class AbaQgisParaCad(ttk.Frame):
         epsg_destino = self.crs_destino.obter()
         if not epsg_destino or not crs_presets.valido(epsg_destino):
             messagebox.showwarning("Coordenadas",
-                                   "Escolha um sistema de coordenadas valido para o desenho.")
+                                   "Escolha um sistema de coordenadas válido para o desenho.")
             return
         try:
             altura = float(self.altura.get().replace(",", "."))
@@ -834,7 +834,7 @@ class App(tk.Tk):
 
         projeto = resultado.get("projeto")
         if projeto:
-            mensagem += ("\n\nPara ver no QGIS, de dois cliques em:\n   %s"
+            mensagem += ("\n\nPara ver no QGIS, dê dois cliques em:\n   %s"
                          % os.path.basename(projeto))
             pasta = os.path.dirname(projeto)
         elif arquivos and not arquivos[0].lower().endswith((".dxf", ".dwg")):

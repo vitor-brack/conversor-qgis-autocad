@@ -33,8 +33,15 @@ SEM_ACENTO = {
     "cartograficas", "geograficas", "geologicos", "minusculo", "miudo", "pratico",
     "proprio", "propria", "proposito", "varias", "varios", "concluido", "concluida",
     "substituido", "substituidos", "mantem", "contem", "contrario", "calcario",
-    "corrego",
+    "corrego", "valido", "validos", "validas", "incluida", "incluido", "incluidas",
+    "incluidos", "gravacao", "criacao", "execucao", "operacao", "ampliacao", "geracao",
+    "direcao", "funcao", "maximo", "minimo", "ultimo", "ultima", "proximo", "proxima",
+    "historico", "automatico", "memoria", "diretorio", "tecnico", "grafico", "orfaos",
 }
+
+# Erros de escrita que nao sao falta de acento: "de dois cliques" (o certo e "dê dois
+# cliques", do verbo dar).
+FRASES_ERRADAS = ("de dois cliques",)
 PALAVRA = re.compile(r"[A-Za-zÀ-ÿ]+")
 
 # Modulos cujo texto nao e lido pela pessoa: o XML do projeto do QGIS.
@@ -58,7 +65,9 @@ def _eh_texto_de_gente(valor):
 
 
 def _achar_erros(texto):
-    return sorted({p.lower() for p in PALAVRA.findall(texto)} & SEM_ACENTO)
+    achadas = {p.lower() for p in PALAVRA.findall(texto)} & SEM_ACENTO
+    achadas |= {f for f in FRASES_ERRADAS if f in texto.lower()}
+    return sorted(achadas)
 
 
 def test_os_textos_do_programa_tem_acento():
