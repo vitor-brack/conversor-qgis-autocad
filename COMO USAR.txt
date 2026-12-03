@@ -213,7 +213,7 @@ lista de camadas e o desenho.
     para a frente"). Rótulos de blocos que o AutoCAD esconde (os
     milhares de números dos pontos do levantamento, em camadas
     congeladas) também ficam escondidos aqui.
-    A roda do mouse da zoom, arrastar move, e "Ver tudo" volta a
+    A roda do mouse dá zoom, arrastar move, e "Ver tudo" volta a
     vista inteira.
     Com o desenho aberto, o quadro "O que aconteceu" fica à
     esquerda, embaixo do botão CONVERTER (e não mais embaixo de
@@ -235,7 +235,7 @@ lista de camadas e o desenho.
         mesma camada ganham o mesmo nome, o código vem junto, como
         "azul (#007fff)".
       * "O que tem": o que a camada (ou a cor) tem, contado como se
-        vê no desenho: "3 linhas . 8 textos" (ver "O QUE É UMA
+        vê no desenho: "3 linhas · 8 textos" (ver "O QUE É UMA
         LINHA", mais abaixo). Camada desligada no AutoCAD diz
         "desligada".
       * "Na conversão": o que vai dela. "tudo"; "só azul" (algumas
@@ -308,8 +308,8 @@ nome "<camada>_<cor>" (por exemplo 0_ciano). As cores básicas do
 AutoCAD vão pelo nome (vermelho, amarelo, verde, ciano, azul,
 magenta...); as outras, pelo código (por exemplo 0_a55252), que
 nunca se repete. O campo "Layer" da tabela continua dizendo a
-camada original. Camadas que têm uma cor só mantém o nome de
-sempre. A opção só muda a saída: a lista é o que está marcado
+camada original. Camadas que têm uma cor só mantêm o nome de
+sempre. A opção só muda a saída: a lista e o que está marcado
 continuam iguais. O programa não sabe o que cada cor significa
 (se o azul é rio, por exemplo): isso quem desenhou ou usa o
 desenho é que sabe.
