@@ -45,7 +45,7 @@ def janela(tmp_path_factory):
 
 @pytest.fixture
 def app(janela):
-    """A janela como ela abre: desenho fechado, na primeira aba."""
+    """A janela como ela abre: desenho fechado, na primeira aba (AutoCAD -> QGIS)."""
     aba = janela.aba2
     if aba.painel.ampliado:
         aba.painel.ampliar(False)
@@ -53,7 +53,7 @@ def app(janela):
         aba.escolher_camadas.set(False)
         aba._alternar_camadas()
     aba.entrada.delete(0, "end")
-    janela._abas.select(janela.aba1)
+    janela._abas.select(janela.aba2)
     janela.update()
     return janela
 
@@ -289,3 +289,16 @@ def test_a_lista_de_camadas_do_qgis_conta_uma_feicao_no_singular(app, monkeypatc
     finally:
         aba.lista.delete(0, "end")
         aba.itens.clear()
+
+
+def test_a_primeira_aba_e_autocad_para_qgis(janela):
+    """O sentido mais usado abre primeiro: a ordem das abas, da esquerda para a direita."""
+    abas = janela._abas
+    ordem = [str(a) for a in abas.tabs()]
+    assert ordem == [str(janela.aba2), str(janela.aba1)]
+    textos = [" ".join(abas.tab(a, "text").split()) for a in abas.tabs()]
+    assert textos == ["AutoCAD → QGIS", "QGIS → AutoCAD"]
+
+
+def test_o_titulo_da_janela_e_so_o_nome_do_programa(janela):
+    assert janela.title() == "Conversor Geo"

@@ -9,7 +9,7 @@ import traceback
 import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
-from . import __version__, config, convert, crs_presets, dwg, dxfio, textos
+from . import config, convert, crs_presets, dwg, dxfio, textos
 from .gui_camadas import PainelCamadas, contar_escolhidas
 from .gui_saida import CampoSaida
 
@@ -721,7 +721,7 @@ class App(tk.Tk):
 
     def __init__(self):
         super().__init__()
-        self.title("Conversor QGIS ↔ AutoCAD   v%s" % __version__)
+        self.title("Conversor Geo")
         self.geometry("760x900")
         self.minsize(700, 700)
         self.cfg = config.carregar()
@@ -738,8 +738,10 @@ class App(tk.Tk):
         abas.pack(fill="both", expand=True, padx=8, pady=(8, 0))
         self.aba1 = AbaQgisParaCad(abas, self)
         self.aba2 = AbaCadParaQgis(abas, self)
-        abas.add(self.aba1, text="   QGIS  →  AutoCAD   ")
+        # O sentido mais usado (AutoCAD -> QGIS, `aba2`) abre primeiro; os nomes aba1 e aba2
+        # ficaram como eram para nao mexer em tudo que os usa.
         abas.add(self.aba2, text="   AutoCAD  →  QGIS   ")
+        abas.add(self.aba1, text="   QGIS  →  AutoCAD   ")
 
         caixa = self._caixa_do_registro = ttk.LabelFrame(self, text=" O que aconteceu ",
                                                          padding=6)
