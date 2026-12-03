@@ -104,3 +104,134 @@ def test_a_linha_de_comando_conta_uma_feicao_no_singular(tmp_path, monkeypatch, 
     monkeypatch.setattr("sys.argv", ["conversor", "paraqgis", dxf, saida, "--sem-projeto"])
     assert cli.main() == 0
     assert "Concluído: 1 feição\n" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# as outras contagens do log: "1 camada estava desligada", "1 ponto ... ficou de fora"
+def test_forma_escolhe_a_palavra_pelo_numero():
+    assert textos.forma(1, "ficou", "ficaram") == "ficou"
+    assert textos.forma(0, "ficou", "ficaram") == "ficaram"
+    assert textos.forma(2, "ficou", "ficaram") == "ficaram"
+
+
+def _camada(doc, nome):
+    if nome not in doc.layers:          # o ezdxf ja traz a Defpoints
+        doc.layers.add(nome)
+    return nome
+
+
+def _linha(doc, camada, y=0):
+    doc.modelspace().add_line((0, y), (10, y), dxfattribs={"layer": camada})
+
+
+def _desligadas(quantas):
+    def montar(doc):
+        _linha(doc, _camada(doc, "VISIVEL"))
+        for i in range(quantas):
+            nome = _camada(doc, "OFF%d" % i)
+            doc.layers.get(nome).off()
+            _linha(doc, nome, 10 * (i + 1))
+    return montar
+
+
+def _defpoints(quantos):
+    def montar(doc):
+        _linha(doc, _camada(doc, "A"))
+        _camada(doc, "Defpoints")
+        for i in range(quantos):
+            doc.modelspace().add_point((i, 5), dxfattribs={"layer": "Defpoints"})
+    return montar
+
+
+def _textos_em_camadas(quantas):
+    def montar(doc):
+        _linha(doc, _camada(doc, "A"))
+        for i in range(quantas):
+            nome = _camada(doc, "T%d" % i)
+            doc.modelspace().add_text("oi", dxfattribs={"layer": nome, "insert": (i, 3),
+                                                        "height": 2})
+    return montar
+
+
+def _na_folha(quantas):
+    def montar(doc):
+        _linha(doc, _camada(doc, "A"))
+        folha = doc.layout("Layout1")
+        for i in range(quantas):
+            folha.add_line((0, i), (5, i), dxfattribs={"layer": "A"})
+    return montar
+
+
+def _hachuras(quantas):
+    def montar(doc):
+        _camada(doc, "H")
+        for i in range(quantas):
+            h = doc.modelspace().add_hatch(dxfattribs={"layer": "H"})
+            h.set_pattern_fill("ANSI31", scale=1.0)
+            h.paths.add_polyline_path([(30 * i, 0), (30 * i + 20, 0), (30 * i + 20, 20),
+                                       (30 * i, 20)], is_closed=True)
+    return montar
+
+
+def _log_de(tmp_path, montar, **opcoes):
+    doc = ezdxf.new("R2010")
+    montar(doc)
+    dxf = str(tmp_path / "d.dxf")
+    doc.saveas(dxf)
+    return _converter(dxf, tmp_path, **opcoes)
+
+
+CASOS_DO_LOG = [
+    ("camadas desligadas", _desligadas, {},
+     "1 camada estava desligada ou congelada no AutoCAD: no QGIS vem desmarcada "
+     "(marque a caixinha para ver).",
+     "2 camadas estavam desligadas ou congeladas no AutoCAD: no QGIS vêm desmarcadas "
+     "(marque a caixinha para ver)."),
+    ("pontos de definição", _defpoints, {},
+     "1 ponto de definição de cota (camada Defpoints) ficou de fora: o AutoCAD também "
+     "não o imprime.",
+     "2 pontos de definição de cota (camada Defpoints) ficaram de fora: o AutoCAD também "
+     "não os imprime."),
+    ("camadas com texto", _textos_em_camadas, {},
+     "Textos em 1 camada, na posição, tamanho e rotação do desenho.",
+     "Textos em 2 camadas, na posição, tamanho e rotação do desenho."),
+    ("textos e hachuras deixados de fora", _textos_em_camadas,
+     {"sem_textos_e_hachuras": True},
+     "1 texto ou hachura ficou de fora, como pedido.",
+     "2 textos e hachuras ficaram de fora, como pedido."),
+    ("folha de impressão", _na_folha, {},
+     "1 entidade da folha de impressão (espaço de papel, a aba Layout do AutoCAD) ficou "
+     "de fora: na aba Model, que é o desenho, ela não aparece.",
+     "2 entidades da folha de impressão (espaço de papel, a aba Layout do AutoCAD) ficaram "
+     "de fora: na aba Model, que é o desenho, elas não aparecem."),
+    ("hachuras com padrão", _hachuras, {},
+     "1 hachura com padrão desenhada linha a linha.",
+     "2 hachuras com padrão desenhadas linha a linha."),
+]
+
+
+@pytest.mark.parametrize("nome,montar,opcoes,singular,plural", CASOS_DO_LOG,
+                         ids=[c[0] for c in CASOS_DO_LOG])
+def test_o_log_concorda_com_o_numero(tmp_path, nome, montar, opcoes, singular, plural):
+    assert singular in _log_de(tmp_path, montar(1), **opcoes), nome
+    assert plural in _log_de(tmp_path, montar(2), **opcoes), nome
+
+
+def _pontos_com_codigo(caminho, quantos):
+    with fiona.open(caminho, "w", driver="GPKG", layer="p", crs=from_epsg(31982),
+                    schema={"geometry": "Point", "properties": {"cod": "str"}}) as c:
+        for i in range(quantos):
+            c.write({"type": "Feature", "properties": {"cod": "P%d" % i},
+                     "geometry": {"type": "Point", "coordinates": (412000.0 + i, 6712000.0)}})
+
+
+def test_os_rotulos_inseridos_concordam_com_o_numero(tmp_path):
+    for quantos, esperado in ((1, "1 rótulo de texto inserido (campo 'cod')."),
+                              (2, "2 rótulos de texto inseridos (campo 'cod').")):
+        caminho = str(tmp_path / ("p%d.gpkg" % quantos))
+        _pontos_com_codigo(caminho, quantos)
+        log = []
+        convert.qgis_para_cad([{"caminho": caminho, "camada": "p"}],
+                              str(tmp_path / ("s%d.dxf" % quantos)), 31982,
+                              campo_rotulo="cod", salvar_csv=False, registrar=log.append)
+        assert esperado in log, log

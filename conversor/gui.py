@@ -685,14 +685,17 @@ class AbaCadParaQgis(ttk.Frame):
         def tarefa(registrar):
             try:
                 if camadas:
-                    registrar("%d camadas escolhidas na lista." % len(camadas))
+                    registrar("%s na lista."
+                              % textos.quantos(len(camadas), "camada escolhida",
+                                               "camadas escolhidas"))
                 if n_linhas or n_textos:
                     registrar("%s no desenho." % contar_escolhidas(n_linhas, n_textos))
                 if n_textos and self.sem_textos.get():
-                    registrar("Aviso: %s no desenho ficam de fora, porque a opção \"Não levar "
+                    registrar("Aviso: %s no desenho %s de fora, porque a opção \"Não levar "
                               "textos nem hachuras\" está marcada."
                               % ("o texto escolhido" if n_textos == 1
-                                 else "os %d textos escolhidos" % n_textos))
+                                 else "os %d textos escolhidos" % n_textos,
+                                 textos.forma(n_textos, "fica", "ficam")))
                 return convert.cad_para_qgis(
                     entrada=entrada, saida=saida, epsg_origem=epsg_origem,
                     formato=self.formato.get(),

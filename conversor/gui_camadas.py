@@ -41,6 +41,8 @@ from tkinter import font as tkfont
 from tkinter import ttk
 
 from . import convert, dwg, dxf_estilo, previa, previa_raster as pr
+# so as funcoes, nao o modulo: varias funcoes daqui tem uma variavel local chamada `textos`
+from .textos import forma, quantos
 
 LARGURA, ALTURA = 560, 300
 MARGEM_DO_VER_TUDO = 16                          # pixels de folga em volta do "Ver tudo"
@@ -810,13 +812,17 @@ class PainelCamadas(ttk.LabelFrame):
             self.cores_marcadas -= tirar
             avisos = []
             if tirar:
-                avisos.append("%d camada(s) desligada(s) no AutoCAD foram desmarcadas."
-                              % len({k[0] for k in tirar}))
+                n = len({k[0] for k in tirar})
+                avisos.append("%s no AutoCAD %s."
+                              % (quantos(n, "camada desligada", "camadas desligadas"),
+                                 forma(n, "foi desmarcada", "foram desmarcadas")))
             sumidas = {g for g in self.escolhidas if self.previa.grupos[g].oculta}
             self.escolhidas -= sumidas
             if sumidas:
-                avisos.append("%d linha(s) escolhida(s) em camada desligada no AutoCAD foram "
-                              "tiradas." % len(sumidas))
+                n = len(sumidas)
+                avisos.append("%s em camada desligada no AutoCAD %s."
+                              % (quantos(n, "linha escolhida", "linhas escolhidas"),
+                                 forma(n, "foi tirada", "foram tiradas")))
             if avisos:
                 self.detalhe.set(" ".join(avisos))
             if self.destaque is not None and not self._mostra(self._camadas[self.destaque]):

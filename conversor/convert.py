@@ -316,7 +316,9 @@ def qgis_para_cad(entradas, saida, epsg_destino, campo_camada=None,
     if rotulos:
         escritos = dxfio.injetar_textos(destino_dxf, rotulos, altura=altura_texto,
                                         somente_ascii=somente_ascii)
-        registrar("%d rótulos de texto inseridos (campo '%s')." % (escritos, campo_rotulo))
+        registrar("%s de texto %s (campo '%s')."
+                  % (textos.quantos(escritos, "rótulo", "rótulos"),
+                     textos.forma(escritos, "inserido", "inseridos"), campo_rotulo))
 
     dxfio.finalizar_codificacao(destino_dxf, somente_ascii)
     dxfio.gravar_crs_acompanhante(destino_dxf, epsg_destino,
@@ -1056,7 +1058,9 @@ def _converter_dxf(entrada, caminho_dxf, saida, epsg_origem, formato, epsg_desti
                                          separar_por_camada, ocultas,
                                          saida_de=saida_de)
         if texturas:
-            registrar("%d hachuras com padrão desenhadas linha a linha." % texturas)
+            registrar("%s com padrão %s linha a linha."
+                      % (textos.quantos(texturas, "hachura", "hachuras"),
+                         textos.forma(texturas, "desenhada", "desenhadas")))
 
     # O espaco de papel e a folha de impressao (a aba Layout): moldura,
     # carimbo, logotipo, com coordenadas de papel que nada tem a ver com as do
@@ -1066,9 +1070,14 @@ def _converter_dxf(entrada, caminho_dxf, saida, epsg_origem, formato, epsg_desti
     # fora -- a nao ser que o desenho so tenha espaco de papel.
     if grupos_papel:
         if grupos:
-            registrar("%d entidades da folha de impressão (espaço de papel, a aba Layout "
-                      "do AutoCAD) ficaram de fora: na aba Model, que é o desenho, elas "
-                      "não aparecem." % sum(len(v) for v in grupos_papel.values()))
+            n_papel = sum(len(v) for v in grupos_papel.values())
+            registrar("%s da folha de impressão (espaço de papel, a aba Layout "
+                      "do AutoCAD) %s de fora: na aba Model, que é o desenho, %s "
+                      "não %s."
+                      % (textos.quantos(n_papel, "entidade", "entidades"),
+                         textos.forma(n_papel, "ficou", "ficaram"),
+                         textos.forma(n_papel, "ela", "elas"),
+                         textos.forma(n_papel, "aparece", "aparecem")))
         else:
             for chave, feicoes in grupos_papel.items():
                 grupos.setdefault(chave, []).extend(feicoes)
@@ -1104,8 +1113,14 @@ def _converter_dxf(entrada, caminho_dxf, saida, epsg_origem, formato, epsg_desti
               % (textos.feicoes(total), textos.quantos(len(grupos), "camada", "camadas"),
                  textos.quantos(len(distintas), "cor distinta", "cores distintas")))
     if grupos_ocultos:
-        registrar("%d camadas estavam desligadas ou congeladas no AutoCAD: no QGIS vêm "
-                  "desmarcadas (marque a caixinha para ver)." % len(grupos_ocultos))
+        n_ocultas = len(grupos_ocultos)
+        registrar("%s %s no AutoCAD: no QGIS %s "
+                  "%s (marque a caixinha para ver)."
+                  % (textos.quantos(n_ocultas, "camada", "camadas"),
+                     textos.forma(n_ocultas, "estava desligada ou congelada",
+                                  "estavam desligadas ou congeladas"),
+                     textos.forma(n_ocultas, "vem", "vêm"),
+                     textos.forma(n_ocultas, "desmarcada", "desmarcadas")))
 
     # O enquadramento inicial so conta o que aparece (se tudo estiver
     # escondido, conta tudo).
@@ -1197,8 +1212,8 @@ def _converter_dxf(entrada, caminho_dxf, saida, epsg_origem, formato, epsg_desti
                 camada["hachura"] = list(solidas)
                 camada["campo_hachura"] = CAMPO_HACHURA
         if com_texto:
-            registrar("Textos em %d camadas, na posição, tamanho e rotação do desenho."
-                      % com_texto)
+            registrar("Textos em %s, na posição, tamanho e rotação do desenho."
+                      % textos.quantos(com_texto, "camada", "camadas"))
 
     if escreve_qml:
         pasta_dados = os.path.splitext(saida)[0]
@@ -1234,17 +1249,24 @@ def _converter_dxf(entrada, caminho_dxf, saida, epsg_origem, formato, epsg_desti
             registrar("  -> dê dois cliques nesse arquivo para abrir tudo pronto.")
 
     if ignoradas:
-        registrar("%d entidades sem geometria aproveitável foram ignoradas."
-                  % ignoradas)
+        registrar("%s sem geometria aproveitável %s."
+                  % (textos.quantos(ignoradas, "entidade", "entidades"),
+                     textos.forma(ignoradas, "foi ignorada", "foram ignoradas")))
     if defpoints:
-        registrar("%d pontos de definição de cota (camada Defpoints) ficaram de fora: "
-                  "o AutoCAD também não os imprime." % defpoints)
+        registrar("%s de definição de cota (camada Defpoints) %s de fora: "
+                  "o AutoCAD também não %s imprime."
+                  % (textos.quantos(defpoints, "ponto", "pontos"),
+                     textos.forma(defpoints, "ficou", "ficaram"),
+                     textos.forma(defpoints, "o", "os")))
     if fora_da_caixa:
         registrar("%s longe do desenho (fora da área principal) %s de fora."
                   % (textos.feicoes(fora_da_caixa),
                      "ficou" if fora_da_caixa == 1 else "ficaram"))
     if sem_texto_hachura:
-        registrar("%d textos e hachuras ficaram de fora, como pedido." % sem_texto_hachura)
+        if sem_texto_hachura == 1:
+            registrar("1 texto ou hachura ficou de fora, como pedido.")
+        else:
+            registrar("%d textos e hachuras ficaram de fora, como pedido." % sem_texto_hachura)
 
     return {"arquivos": gerados, "feicoes": total, "projeto": projeto,
             "imagens": len(camadas_imagem),

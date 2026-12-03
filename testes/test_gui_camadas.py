@@ -896,3 +896,39 @@ def test_o_aviso_de_feicoes_longe_concorda_com_o_numero(raiz, tmp_path):
         assert "Parece lixo" in singular and "cairia" in singular and "ignora ela." in singular
     finally:
         p.destroy()
+
+
+# ---------------------------------------------------------------------------
+# o aviso de quando a caixinha das desligadas e desfeita concorda com o numero
+def test_desligar_a_caixinha_avisa_uma_camada_no_singular(painel):
+    painel.mostrar_ocultas.set(True)
+    painel.alternar("Desligada")
+    assert "Desligada" in painel.marcadas
+    painel.mostrar_ocultas.set(False)
+    assert painel.detalhe.get() == "1 camada desligada no AutoCAD foi desmarcada.",         painel.detalhe.get()
+
+
+def test_desligar_a_caixinha_avisa_duas_camadas_no_plural(painel):
+    painel.mostrar_ocultas.set(True)
+    painel.alternar("Desligada")
+    painel.alternar("Congelada")
+    painel.mostrar_ocultas.set(False)
+    assert painel.detalhe.get() == "2 camadas desligadas no AutoCAD foram desmarcadas.",         painel.detalhe.get()
+
+
+def test_desligar_a_caixinha_avisa_uma_linha_no_singular(painel):
+    painel.mostrar_ocultas.set(True)
+    painel.ver_tudo()
+    painel.clicar(*pixel_de(painel, gerar_camadas.X0 + 100000 + 10, Y0 + 10))
+    painel.mostrar_ocultas.set(False)
+    assert painel.detalhe.get() ==         "1 linha escolhida em camada desligada no AutoCAD foi tirada.", painel.detalhe.get()
+
+
+def test_desligar_a_caixinha_avisa_duas_linhas_no_plural(painel):
+    painel.mostrar_ocultas.set(True)
+    painel.ver_tudo()
+    painel.clicar(*pixel_de(painel, gerar_camadas.X0 + 100000 + 10, Y0 + 10))
+    painel.clicar(*pixel_de(painel, gerar_camadas.X0 - 100000 + 10, Y0 + 10), ctrl=True)
+    assert len(painel.escolhidas) == 2, painel.escolhidas
+    painel.mostrar_ocultas.set(False)
+    assert painel.detalhe.get() ==         "2 linhas escolhidas em camada desligada no AutoCAD foram tiradas.", painel.detalhe.get()

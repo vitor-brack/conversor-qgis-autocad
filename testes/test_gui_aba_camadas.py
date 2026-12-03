@@ -300,3 +300,42 @@ def test_trocar_o_desenho_com_o_painel_aberto_le_o_novo(aba, raiz, dxf, tmp_path
     assert aba.painel.estado == "carregando", aba.painel.estado
     assert esperar(raiz, lambda: aba.painel.estado == "pronto")
     assert aba.painel._caminho == str(tmp_path / "novo.dxf")
+
+
+def test_o_log_diz_quantas_camadas_foram_escolhidas_no_singular_e_no_plural(aba, raiz, dxf):
+    caminho, pasta = dxf
+    ligar(aba, raiz, caminho, str(pasta / "uma.gpkg"))
+    aba.painel.desmarcar_todas()
+    aba.painel.alternar("Pontos")
+    aba.converter()
+    log = []
+    aba.app_falso.tarefa(log.append)
+    assert "1 camada escolhida na lista." in log, log
+    aba.painel.alternar("Visivel")
+    aba.saida.definir_saida(str(pasta / "duas.gpkg"))
+    aba.converter()
+    log = []
+    aba.app_falso.tarefa(log.append)
+    assert "2 camadas escolhidas na lista." in log, log
+
+
+def test_o_aviso_dos_textos_escolhidos_concorda_com_o_numero(aba, raiz, dxf):
+    caminho, pasta = dxf
+    ligar(aba, raiz, caminho, str(pasta / "textos.gpkg"))
+    aba.painel.desmarcar_todas()
+    aba.painel.alternar("Pontos")
+    aba.sem_textos.set(True)
+    gids = [g for g, grupo in aba.painel.previa.grupos.items()
+            if grupo.texto is not None and not grupo.oculta]
+    assert len(gids) >= 2, gids
+    esperados = {1: 'Aviso: o texto escolhido no desenho fica de fora, porque a opção '
+                    '"Não levar textos nem hachuras" está marcada.',
+                 2: 'Aviso: os 2 textos escolhidos no desenho ficam de fora, porque a opção '
+                    '"Não levar textos nem hachuras" está marcada.'}
+    for quantos, esperado in esperados.items():
+        aba.painel.escolhidas = set(gids[:quantos])
+        aba.saida.definir_saida(str(pasta / ("textos%d.gpkg" % quantos)))
+        aba.converter()
+        log = []
+        aba.app_falso.tarefa(log.append)
+        assert esperado in log, log
