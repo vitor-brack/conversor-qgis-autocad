@@ -11,40 +11,60 @@ Dica: clique com o botão direito no ConversorGeo.exe e
 escolha "Enviar para > Área de trabalho" para criar um
 atalho.
 
+A janela tem duas abas, uma para cada sentido:
+"AutoCAD → QGIS" (o programa já abre nela) e
+"QGIS → AutoCAD". Em cada aba, siga os passos numerados de
+cima para baixo (1, 2 e 3) e, no fim, clique no botão azul
+grande. O botão "Como usar", no alto da janela, abre este
+guia.
+
 
 -----------------------------------------------------------
   DO AUTOCAD PARA O QGIS
 -----------------------------------------------------------
 
-1. Abra a aba "AutoCAD -> QGIS".
+1. Abra a aba "AutoCAD → QGIS" (o programa já abre nela).
 
-2. Escolha o desenho (.dxf ou .dwg).
+2. No passo 1, "Desenho do AutoCAD", clique em "Escolher
+   desenho..." e escolha o arquivo (.dxf ou .dwg).
 
-3. Informe em que coordenadas o desenho está. Esta é a única
-   parte que exige atenção: o desenho do AutoCAD NÃO guarda
-   essa informação, então alguém precisa dizer.
+3. O passo 2, "Coordenadas e formato", mostra numa linha só o
+   sistema de coordenadas e o formato do arquivo que vai
+   sair. Para mudar, clique em "Alterar"; "Fechar" volta ao
+   resumo.
+
+   O sistema de coordenadas é a única parte que exige
+   atenção: o desenho do AutoCAD NÃO guarda essa informação,
+   então alguém precisa dizer em que coordenadas ele está.
 
    Se o desenho foi feito por este mesmo programa, ele
-   descobre sozinho e avisa na tela.
+   descobre sozinho, e o passo 2 já mostra o sistema certo.
 
    Escolher aqui NÃO converte o desenho para outro sistema:
    só diz ao QGIS em que sistema ele já está. O arquivo sai
    com as mesmas coordenadas. Se o sistema estiver errado, o
    desenho aparece no lugar errado do mapa.
 
-4. Escolha o formato de saída (GeoPackage é o mais prático).
+   O formato também se escolhe no passo 2 (GeoPackage é o
+   mais prático), junto com as opções explicadas mais abaixo.
 
-   Em "Onde salvar", o programa já sugere a pasta do próprio
-   desenho e o nome "<desenho>_qgis". Para trocar o nome, clique
-   no campo "Nome" e digite (só o nome, sem caminho e sem
-   ".gpkg"). Para salvar em outra pasta, use "Escolher pasta...".
-   Se já existir um arquivo com esse nome, o programa avisa
-   embaixo do campo que ele será substituído.
+4. No passo 3, "Onde salvar", o programa já sugere a pasta do
+   próprio desenho e o nome "<desenho>_qgis". Para trocar o
+   nome, clique no campo "Nome" e digite (só o nome, sem
+   caminho e sem ".gpkg"). Para salvar em outra pasta, use
+   "Escolher pasta...". Se já existir um arquivo com esse
+   nome, o programa avisa embaixo do campo que ele será
+   substituído.
 
-   Depois, clique em CONVERTER PARA QGIS.
+   Depois, clique no botão azul CONVERTER PARA O QGIS.
 
-5. No fim o programa avisa qual arquivo abrir. Dê dois cliques
-   no arquivo .qgs que ele criou.
+5. Enquanto converte, um quadro embaixo do botão diz o que
+   está sendo feito. No fim, o quadro fica verde e mostra o
+   botão "Abrir no QGIS", que abre o projeto .qgs criado pelo
+   programa (é o mesmo que dar dois cliques nele), e o botão
+   "Abrir a pasta", que mostra os arquivos. Se der errado, o
+   quadro fica vermelho e diz o motivo. "Ver detalhes" mostra
+   tudo o que aconteceu, linha por linha.
 
 
 O QUE VEM JUNTO NO .QGS:
@@ -163,7 +183,7 @@ O AutoCAD tem dois tipos de imagem:
     uns 64 milhões de pixels). As outras (BMP, TIFF, GIF,
     girada...) ficam copiadas numa pasta "<nome>_imagens", ao
     lado do .gpkg, como acontece em Shapefile e GeoJSON, e o
-    quadro "O que aconteceu" diz por quê.
+    quadro do resultado diz por quê (em "Ver detalhes").
 
 Ao abrir o .gpkg arrastando para o QGIS, as imagens que estão
 dentro dele aparecem na lista de camadas para escolher, junto
@@ -171,8 +191,9 @@ com as outras. Pelo menu "Adicionar Camada Vetorial" elas NÃO
 aparecem: esse menu só mostra linhas, pontos, áreas e textos.
 
 Para não trazer imagens, desmarque a opção "Trazer as imagens
-do desenho" na tela. Ela vale mais do que a lista: desmarcada,
-nenhuma imagem vai, mesmo que a linha "Imagens" esteja marcada.
+do desenho" (no passo 2, clique em "Alterar"). Ela vale mais
+do que a lista: desmarcada, nenhuma imagem vai, mesmo que a
+linha "Imagens" esteja marcada.
 
 
 -----------------------------------------------------------
@@ -180,7 +201,8 @@ nenhuma imagem vai, mesmo que a linha "Imagens" esteja marcada.
 -----------------------------------------------------------
 
 A opção "Transformar polilinhas fechadas em áreas" fica
-DESMARCADA por padrão.
+DESMARCADA por padrão. Ela está no passo 2 (clique em
+"Alterar").
 
   - Desmarcada: toda polilinha chega como linha. É o certo
     para curvas de nível, que muitas vezes se fecham em volta
@@ -195,9 +217,13 @@ DESMARCADA por padrão.
   ESCOLHER AS CAMADAS (COM O DESENHO AO LADO)
 -----------------------------------------------------------
 
-Na aba "AutoCAD -> QGIS", marque "Escolher as camadas que vão
-para a conversão". A janela se alarga e, ao lado, aparecem a
-lista de camadas e o desenho.
+Na aba "AutoCAD → QGIS", no passo 1, marque "Escolher as
+camadas que vão para a conversão". A janela se alarga e, ao
+lado dos passos, aparece o quadro "Camadas que vão para a
+conversão": a lista de camadas à esquerda e o desenho à
+direita. Numa tela pequena (ou com o zoom do Windows grande),
+o desenho fica embaixo da lista; se nem assim couber, só a
+lista aparece, e o botão "Ampliar desenho" mostra o desenho.
 
   - O DESENHO aparece com fundo branco, como no AutoCAD, só com
     o que o AutoCAD mostra: as camadas DESLIGADAS não aparecem,
@@ -225,17 +251,19 @@ lista de camadas e o desenho.
     para a frente"). Rótulos de blocos que o AutoCAD esconde (os
     milhares de números dos pontos do levantamento, em camadas
     congeladas) também ficam escondidos aqui.
-    A roda do mouse dá zoom, arrastar move, e "Ver tudo" volta a
-    vista inteira.
-    Com o desenho aberto, o quadro "O que aconteceu" fica à
-    esquerda, embaixo do botão CONVERTER (e não mais embaixo de
-    tudo): assim o desenho tem a altura toda da janela. Na outra
-    aba, ou desmarcando "Escolher as camadas", ele volta para baixo.
+    A roda do mouse dá zoom, arrastar move, e o botão "Ver
+    tudo" volta a vista inteira. Ele fica no alto do quadro, ao
+    lado de "Ampliar desenho", e embaixo do desenho há um
+    lembrete desses comandos.
+    Com o desenho aberto, o quadro do resultado da conversão
+    fica à esquerda, embaixo do botão CONVERTER: assim o
+    desenho tem a altura toda da janela. Na outra aba, ou
+    desmarcando "Escolher as camadas", ele volta para baixo.
     Para ver o desenho GRANDE, clique em "Ampliar desenho": a
     janela maximiza e o desenho ocupa tudo (os passos, a lista
-    e o quadro "O que aconteceu" saem da frente). Dá para dar
-    zoom e clicar nas linhas do mesmo jeito. "Voltar ao normal"
-    ou a tecla Esc traz tudo de volta.
+    e o quadro do resultado saem da frente). Dá para dar zoom e
+    clicar nas linhas do mesmo jeito. "Voltar ao normal" ou a
+    tecla Esc traz tudo de volta.
 
   - A LISTA tem uma linha por camada, em três colunas:
       * "Camada": a caixinha, as cores da camada (até três
@@ -257,9 +285,10 @@ lista de camadas e o desenho.
     as ligadas a um arquivo). Se o desenho não tem imagem, ela
     não aparece. A setinha dela abre uma linha por imagem, com o
     nome do arquivo e a camada em que a imagem está.
-    O campo "Buscar camada" filtra pelo nome. A janela abre SEM
-    NENHUMA camada marcada, e embaixo da lista uma frase resume o
-    que vai para a conversão.
+    O campo "Buscar camada" filtra pelo nome, e "Limpar busca"
+    mostra todas de novo. A janela abre SEM NENHUMA camada
+    marcada, e embaixo da lista uma frase resume o que vai para
+    a conversão.
 
   - A CAIXINHA de cada linha tem três jeitos:
       vazia ........... nada dela vai para a conversão;
@@ -293,6 +322,13 @@ lista de camadas e o desenho.
         não leva a tabela colada nela, marcar "Imagens" leva.
         Elas não se escolhem clicando no desenho, e sozinhas não
         bastam: marque ao menos uma camada também.
+        No desenho, a imagem marcada ganha uma moldura cinza, e a
+        que você escolhe na lista (clicando no nome dela) ganha
+        também um contorno azul claro: é assim que se sabe qual é
+        qual quando há várias (duas tabelas coladas na mesma
+        camada têm o mesmo nome na lista). Só a imagem colada
+        aparece no desenho; a ligada a um arquivo (logotipo,
+        foto) não aparece, então não ganha moldura.
     Um clique comum escolhe só aquela linha ou texto (e desmarca o
     que estava marcado); segurando CTRL, o clique soma as já
     escolhidas (e, se já estava escolhido, tira). Clicar num
@@ -343,14 +379,14 @@ leva apenas elas. O clique no desenho escolhe pontos, linhas,
 escolhidas pelo clique (as hachuras vão na conversão se a camada
 estiver marcada; as imagens, se a linha "Imagens" estiver
 marcada). Se "Não levar textos nem hachuras" estiver
-marcada, o texto escolhido fica de fora, e o quadro "O que
-aconteceu" avisa. Com muitas linhas juntas,
+marcada, o texto escolhido fica de fora, e o quadro do
+resultado avisa (em "Ver detalhes"). Com muitas linhas juntas,
 como curvas de nível, o negrito de longe vira uma mancha: aproxime
 com a roda do mouse para ver as linhas separadas.
 
 FEIÇÕES LONGE DO DESENHO: se o programa achar feições a centenas
 de quilômetros do resto (como linhas perdidas na coordenada 0,0,
-que cairiam no meio do oceano), ele avisa embaixo da prévia e,
+que cairiam no meio do oceano), ele avisa embaixo do desenho e,
 por padrão, deixa elas de fora. Desmarque "Deixar de fora essas
 feições" para levar tudo.
 
@@ -362,7 +398,8 @@ feições" para levar tudo.
 Quando precisam de um arquivo só de pontos, um só de linhas e um
 só de áreas (em vez de um por camada do AutoCAD):
 
-  1. Formato de saída: Shapefile.
+  1. No passo 2, clique em "Alterar" e, em "Formato do
+     arquivo", escolha Shapefile.
   2. DESMARQUE "Criar uma camada do QGIS para cada camada do
      AutoCAD". Todas as camadas escolhidas se juntam, por tipo.
   3. Marque "Não levar textos nem hachuras". Sem isso, eles vêm
@@ -384,26 +421,33 @@ use "Transformar polilinhas fechadas em áreas".
   DO QGIS PARA O AUTOCAD
 -----------------------------------------------------------
 
-1. Abra a aba "QGIS -> AutoCAD".
+1. Abra a aba "QGIS → AutoCAD".
 
-2. Clique em "Adicionar..." e escolha o arquivo do QGIS
+2. No passo 1, "Camadas do QGIS que serão convertidas",
+   clique em "Adicionar..." e escolha o arquivo do QGIS
    (.shp, .gpkg, .geojson). Pode adicionar vários: todos
-   entram no mesmo desenho, cada um numa camada.
+   entram no mesmo desenho, cada um numa camada. "Remover"
+   tira da lista as camadas selecionadas, e "Limpar" tira
+   todas.
 
-3. Confira o sistema de coordenadas. O normal é deixar
-   SIRGAS 2000 / UTM 22S, que já vem marcado.
+3. O passo 2, "Coordenadas e opções", mostra numa linha só em
+   que sistema o desenho vai ser gravado. O normal é deixar
+   SIRGAS 2000 / UTM 22S, que já vem marcado. Para mudar,
+   clique em "Alterar".
 
-4. Duas opções que costumam ser úteis:
+4. Ainda no passo 2 (em "Alterar"), duas opções que costumam
+   ser úteis:
 
    "Nome da camada vem de" - escolha uma coluna da tabela
    (por exemplo "litologia") e o desenho sai com uma camada
    do AutoCAD para cada valor diferente dela.
 
-   "Escrever texto do campo" - escolha uma coluna (por
+   "Escrever o texto do campo" - escolha uma coluna (por
    exemplo "código") e o programa escreve esse texto ao lado
    de cada ponto no desenho.
 
-5. Escolha onde salvar e clique em CONVERTER PARA AUTOCAD.
+5. No passo 3, "Salvar o desenho como", escolha onde salvar e
+   clique no botão azul CONVERTER PARA O AUTOCAD.
 
 
 As áreas do QGIS chegam no AutoCAD como contorno (linha
@@ -479,7 +523,8 @@ Arquivo > Salvar Como e escolha
   Seção). Isso é de propósito: garante que o texto apareça
   igual nos dois programas. Os acentos originais ficam
   preservados no arquivo .csv. Se preferir manter os acentos
-  no desenho, desmarque a opção na tela.
+  no desenho, desmarque "Trocar acentos por letras simples"
+  (no passo 2 da aba "QGIS → AutoCAD", em "Alterar").
 
   No sentido contrário (AutoCAD para QGIS) os acentos do
   desenho são preservados normalmente.

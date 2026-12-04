@@ -622,7 +622,13 @@ conversor/
   dwg.py           integração com o ODA File Converter
   crs_presets.py   sistemas de coordenadas brasileiros
   config.py        lembra as últimas escolhas
-  gui.py           janela (tkinter)
+  gui.py           janela (tkinter): as duas abas e os passos numerados
+  gui_camadas.py   lista de camadas com o desenho, para escolher o que converter
+  gui_saida.py     o passo "Onde salvar": a pasta e o nome em campos separados
+  gui_situacao.py  o quadro do resultado, embaixo do botão de converter
+  componentes.py   peças da janela: o cartão de cada passo, a coluna que rola, "Alterar"
+  tema.py          cores, letras e desenho dos botões; cresce com o zoom do Windows
+  cortina.py       foto da janela por cima enquanto ela se rearruma, sem quadros pela metade
 testes/            testes automatizados
 executar.py        ponto de entrada que o PyInstaller empacota
 conversor.spec     receita do PyInstaller
