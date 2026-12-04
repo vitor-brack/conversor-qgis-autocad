@@ -28,6 +28,7 @@ import numpy as np
 
 FUNDO = (255, 255, 255)            # branco, como o AutoCAD do pai
 CONTORNO = (110, 170, 255)         # em volta da camada escolhida na lista: azul de selecao
+COR_DA_IMAGEM = (108, 122, 137)    # a amostra da linha das imagens na lista (previa.COR_DAS_IMAGENS)
 LIMITE_AMOSTRAS = 2_000_000        # por bloco de segmentos (limita a memoria)
 # Ate este tanto de pontos na tela, cada um e um quadrado (da para ver). Com mais,
 # viram 1 pixel: milhares de quadrados se emendam numa mancha so que cobre as
@@ -58,6 +59,11 @@ _LINHA = {"fina": (0, 0), "grossa": (-1, 1), "contorno": (-2, 2), "destaque": (-
 _LINHA_MUITAS = {"fina": (0, 0), "grossa": (0, 1), "contorno": (-2, 2), "destaque": (-1, 1)}
 _PONTO_POUCOS = {"fina": (-1, 1), "grossa": (-2, 2), "contorno": (-3, 3), "destaque": (-2, 2)}
 _PONTO_MUITOS = {"fina": (0, 0), "grossa": (0, 1), "contorno": (-2, 2), "destaque": (-1, 1)}
+# A moldura de uma figura (imagem), no lugar do negrito das linhas: o anel que vai de `de` a
+# `ate` pixels PARA FORA da borda dela, para nunca cobrir o que a figura mostra. Marcada, 4
+# pixels (a figura e uma mancha, e 3 sumiam em volta dela); escolhida na lista, o contorno azul
+# de 9 com a moldura de 4 por cima.
+_MOLDURA = {"fina": (0, 0), "grossa": (0, 4), "contorno": (0, 9), "destaque": (0, 4)}
 
 
 @dataclass
@@ -188,9 +194,16 @@ def montar_desenhos(previa, nomes, indice, marcadas=(), com_ocultas=True, por_co
                                         alfa=1.0 if t.tipo == "solida" else ALFA_TRANSLUCIDA))
     # o AutoCAD 2007 mostra o que foi colado (a tabela de areas) por cima de tudo
     vazio = np.empty((0, 2))
+    chaves_das_imagens = {i.id: i.chave for i in getattr(previa, "itens_de_imagem", ())}
     for imagem in getattr(previa, "imagens", ()):
         if imagem.camada in camadas_pedidas:
-            desenhos.append(Desenho(-1, (0, 0, 0), "imagem", vazio, np.zeros(1, dtype=np.int64),
+            # o id e o da linha dela na lista: marcada, a figura ganha a moldura; escolhida na
+            # lista, o contorno azul (ver desenhar). Sem linha na lista, fica como sempre
+            chave = chaves_das_imagens.get(imagem.chave)
+            if chave is not None and not por_cor:
+                chave = chave[0]
+            desenhos.append(Desenho(indice.get(chave, -1), COR_DA_IMAGEM, "imagem", vazio,
+                                    np.zeros(1, dtype=np.int64), grosso=chave in marcadas,
                                     clicavel=False, piramide=imagem.piramide,
                                     caixa=imagem.caixa))
     if com_ocultas:
@@ -356,7 +369,9 @@ def _desenhar_um(img, ids, d, vista, rgb, nivel, poucos_pontos, muitas_linhas):
         _preencher(img, d, vista, rgb, d.alfa)
         return
     if d.tipo == "imagem":
-        _colar(img, d, vista)
+        if nivel != "destaque":              # no destaque ela ja foi colada, junto do contorno
+            _colar(img, d, vista)
+        _moldura(img, d, vista, rgb, *_MOLDURA[nivel])
         return
     if d.tipo == "texto":
         for parte, contorno in _letras_ou_caixas(d, vista):
@@ -635,6 +650,30 @@ def _colar(img, d, vista):
         nivel += 1
     fig = _no_eixo(d.piramide[nivel], 0, j0, j1, sy0, sy1)
     img[j0:j1, i0:i1] = _no_eixo(fig, 1, i0, i1, sx0, sx1)
+
+
+def _moldura(img, d, vista, rgb, de, ate):
+    """O anel que vai de `de` a `ate` pixels para fora da borda da figura de `d` (mesmos pixels
+    que _colar acha para a figura): quatro faixas, sem tocar na figura. Ver _MOLDURA."""
+    if ate <= de:
+        return
+    altura, largura = img.shape[:2]
+    xmin, ymin, xmax, ymax = d.caixa
+    sx0, sy0 = vista.para_tela(xmin, ymax)
+    sx1, sy1 = vista.para_tela(xmax, ymin)
+    if not (sx1 > sx0 and sy1 > sy0):
+        return
+    i0, i1 = int(np.ceil(sx0)), int(np.ceil(sx1))
+    j0, j1 = int(np.ceil(sy0)), int(np.ceil(sy1))
+
+    def faixa(x0, x1, y0, y1):
+        x0, x1, y0, y1 = max(x0, 0), min(x1, largura), max(y0, 0), min(y1, altura)
+        if x0 < x1 and y0 < y1:
+            img[y0:y1, x0:x1] = rgb
+    faixa(i0 - ate, i1 + ate, j0 - ate, j0 - de)          # em cima (com os cantos)
+    faixa(i0 - ate, i1 + ate, j1 + de, j1 + ate)          # embaixo (com os cantos)
+    faixa(i0 - ate, i0 - de, j0 - de, j1 + de)            # a esquerda
+    faixa(i1 + de, i1 + ate, j0 - de, j1 + de)            # a direita
 
 
 def _no_eixo(fig, eixo, p0, p1, s0, s1):
