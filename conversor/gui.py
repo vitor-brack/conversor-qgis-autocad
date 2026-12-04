@@ -1295,5 +1295,23 @@ class App(tk.Tk):
         self.destroy()
 
 
+def nitido_com_o_zoom_do_windows():
+    """Avisa o Windows que o programa desenha no tamanho de verdade da tela. Sem isso, com o
+    zoom em 125% ou 150%, o Windows estica a janela inteira e a letra fica borrada; avisado,
+    o Tk recebe o zoom e o tema aumenta tudo na mesma proporcao (tema.px). E o aviso da tela
+    toda, nao o por monitor: o Tk 8.6 nao se redesenha ao passar para outro monitor."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)     # o zoom da tela principal
+    except (AttributeError, OSError):
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()       # Windows antigo (antes do 8.1)
+        except (AttributeError, OSError):
+            pass
+
+
 def main():
+    nitido_com_o_zoom_do_windows()
     App().mainloop()
