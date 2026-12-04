@@ -164,7 +164,7 @@ O AutoCAD tem dois tipos de imagem:
     0_Figura); em Shapefile e GeoJSON vira um arquivo .png na
     pasta dos dados. Na lista de "Escolher as camadas" ela
     fica na linha "Imagens" (veja abaixo): marcar a camada em
-    que ela foi colada (no desenho do Cliente Exemplo, a camada 0)
+    que ela foi colada (por exemplo, a camada 0)
     NÃO a leva; é preciso marcar "Imagens".
 
   * IMAGEM LIGADA A UM ARQUIVO (um logotipo, uma foto): o
