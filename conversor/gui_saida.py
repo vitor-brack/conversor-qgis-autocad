@@ -13,13 +13,16 @@ import os
 import tkinter as tk
 from tkinter import filedialog, ttk
 
+from . import tema
+from .componentes import quebrar
+
 GPKG = "GPKG"
 EXTENSAO_GPKG = ".gpkg"
 # o que cada formato grava dentro da pasta (so o GeoPackage e um arquivo so)
 ARQUIVOS_DA_PASTA = {"ESRI Shapefile": ".shp", "GeoJSON": ".geojson"}
 
-COR_AVISO = "#b35c00"       # a mesma laranja dos outros avisos da janela
-COR_NOTA = "#555"
+ESTILO_AVISO = "Aviso.TLabel"      # laranja: algo vai ser substituido ou esta errado
+ESTILO_NOTA = "Ajuda.TLabel"       # cinza: so explica
 
 _PROIBIDOS = '\\/:*?"<>|'
 _RESERVADOS = ({"CON", "PRN", "AUX", "NUL"}
@@ -87,6 +90,7 @@ class CampoSaida(ttk.Frame):
                     "Você também pode escolher a pasta aqui.")
 
     def __init__(self, pai, formato):
+        t = tema.aplicar(pai)
         super().__init__(pai)
         self._formato = formato                 # tk.StringVar com o formato de saida
         self._pasta_manual = False              # a pessoa escolheu a pasta, nao o desenho
@@ -94,33 +98,33 @@ class CampoSaida(ttk.Frame):
         self.nome_var = tk.StringVar(master=self)
         self.columnconfigure(1, weight=1)
 
-        ttk.Label(self, text="Pasta").grid(row=0, column=0, sticky="w", padx=(0, 8))
+        ttk.Label(self, text="Pasta").grid(row=0, column=0, sticky="w", padx=(0, t.px(12)))
         # cinza e sem clique: o caminho comprido ninguem edita nem seleciona, escolhe-se no
         # botao (o texto entra pela variavel, que funciona com o campo desligado). Aparece
         # o fim dele (a pasta em que se esta)
-        self.pasta_entrada = ttk.Entry(self, textvariable=self.pasta_var, state="disabled")
+        self.pasta_entrada = ttk.Entry(self, textvariable=self.pasta_var, state="disabled",
+                                       width=12)
         self.pasta_entrada.grid(row=0, column=1, sticky="we")
         self.pasta_entrada.bind("<Configure>", lambda _e: self._mostrar_o_fim_da_pasta())
-        self.botao_pasta = ttk.Button(self, text="Escolher pasta...", width=16,
-                                      command=self.escolher_pasta)
-        self.botao_pasta.grid(row=0, column=2, padx=(8, 0))
+        self.botao_pasta = ttk.Button(self, text="Escolher pasta…",
+                                      image=t.icone("pasta") or "", command=self.escolher_pasta)
+        self.botao_pasta.grid(row=0, column=2, sticky="we", padx=(t.px(10), 0))
 
-        ttk.Label(self, text="Nome").grid(row=1, column=0, sticky="w", padx=(0, 8),
-                                          pady=(6, 0))
-        self.nome_entrada = ttk.Entry(self, textvariable=self.nome_var)
-        self.nome_entrada.grid(row=1, column=1, sticky="we", pady=(6, 0))
-        self.sufixo = ttk.Label(self, text="", foreground=COR_NOTA)
-        self.sufixo.grid(row=1, column=2, sticky="w", padx=(8, 0), pady=(6, 0))
+        ttk.Label(self, text="Nome").grid(row=1, column=0, sticky="w", padx=(0, t.px(12)),
+                                          pady=(t.px(10), 0))
+        self.nome_entrada = ttk.Entry(self, textvariable=self.nome_var, width=12)
+        self.nome_entrada.grid(row=1, column=1, sticky="we", pady=(t.px(10), 0))
+        self.sufixo = ttk.Label(self, text="", style=ESTILO_NOTA)
+        self.sufixo.grid(row=1, column=2, sticky="w", padx=(t.px(10), 0), pady=(t.px(10), 0))
         # clicar no nome seleciona tudo: digitar ja troca o nome inteiro
         self.nome_entrada.bind("<FocusIn>", self._selecionar_o_nome)
         self.nome_entrada.bind("<FocusOut>", lambda _e: self.normalizar())
         self.nome_entrada.bind("<Return>", lambda _e: self.normalizar())
 
-        self.aviso = ttk.Label(self, text="", wraplength=560, justify="left")
-        self.aviso.grid(row=2, column=1, columnspan=2, sticky="w", pady=(4, 0))
-        # o texto quebra na largura que a janela tem (fixo, cortava na janela estreita e
-        # quebrava a toa na larga)
-        self.bind("<Configure>", self._ajustar_a_quebra_do_aviso)
+        self.aviso = ttk.Label(self, text="", justify="left", style=ESTILO_NOTA,
+                               wraplength=t.px(520))
+        self.aviso.grid(row=2, column=1, columnspan=2, sticky="we", pady=(t.px(8), 0))
+        quebrar(self.aviso)            # na largura que a janela tem
 
         self._tracos = [(var, var.trace_add("write", self.atualizar))
                         for var in (self.pasta_var, self.nome_var, formato)]
@@ -203,9 +207,6 @@ class CampoSaida(ttk.Frame):
         self.pasta_var.set(os.path.normpath(pasta) if pasta else "")
         self.after_idle(self._mostrar_o_fim_da_pasta)
 
-    def _ajustar_a_quebra_do_aviso(self, evento):
-        self.aviso.config(wraplength=max(200, evento.width - self.aviso.winfo_x() - 8))
-
     def _mostrar_o_fim_da_pasta(self):
         try:
             self.pasta_entrada.xview_moveto(1)
@@ -228,23 +229,28 @@ class CampoSaida(ttk.Frame):
         a conversao acabou de gravar: quem chama sabe, ver App._tarefa_terminou."""
         formato = self._formato.get()
         self.sufixo.config(text=EXTENSAO_GPKG if grava_arquivo(formato) else "(pasta)")
-        texto, cor = self._texto_do_aviso(formato)
-        self.aviso.config(text=texto, foreground=cor)
+        texto, estilo = self._texto_do_aviso(formato)
+        self.aviso.config(text=texto, style=estilo)
+        # vazio, ele ainda ocupava uma linha em branco embaixo do nome
+        if texto:
+            self.aviso.grid()
+        else:
+            self.aviso.grid_remove()
 
     def _texto_do_aviso(self, formato):
         if not self.pasta() and not self.nome_var.get().strip():
-            return self.PRIMEIRO_USO, COR_NOTA
+            return self.PRIMEIRO_USO, ESTILO_NOTA
         problema = self.problema()
         if problema:
-            return problema, COR_AVISO
+            return problema, ESTILO_AVISO
         caminho = self.caminho_saida()
         if grava_arquivo(formato):
             if os.path.isfile(caminho):
                 return ("Já existe um arquivo com este nome nesta pasta: ele será "
-                        "substituído.", COR_AVISO)
-            return "", COR_NOTA
+                        "substituído.", ESTILO_AVISO)
+            return "", ESTILO_NOTA
         if os.path.isdir(caminho):
             return ("Já existe a pasta \"%s\": os arquivos de mesmo nome dentro dela "
-                    "serão substituídos." % self.nome(), COR_AVISO)
+                    "serão substituídos." % self.nome(), ESTILO_AVISO)
         return ("Cria a pasta \"%s\" com um arquivo %s para cada camada."
-                % (self.nome(), ARQUIVOS_DA_PASTA.get(formato, "")), COR_NOTA)
+                % (self.nome(), ARQUIVOS_DA_PASTA.get(formato, "")), ESTILO_NOTA)

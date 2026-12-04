@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-O painel de camadas: uma lista com caixas de marcar e, ao lado, o desenho.
+O painel de camadas: uma lista com caixas de marcar e o desenho. Com largura, a lista fica a
+esquerda e o desenho a direita; estreito, o desenho vai para baixo da lista; sem altura para
+os dois (zoom grande do Windows numa tela pequena), so a lista aparece, e "Ampliar desenho",
+na linha do titulo, mostra o desenho (ver _arrumar).
 
 O desenho aparece como o AutoCAD do pai mostra (fundo branco, as cores do desenho,
 as hachuras pintadas, o tracejado das linhas, so as camadas ligadas -- as desligadas
@@ -31,6 +34,7 @@ Estados do painel (`estado`):
 A leitura roda numa thread que nunca mexe no Tk: ela deixa o resultado numa
 fila e o painel o recolhe com `after`.
 """
+import base64
 import collections
 import os
 import queue
@@ -40,20 +44,38 @@ import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
 
-from . import convert, dwg, dxf_estilo, previa, previa_raster as pr
+from . import convert, dwg, dxf_estilo, previa, previa_raster as pr, tema
+from .componentes import Fileira, quebrar
 # so as funcoes, nao o modulo: varias funcoes daqui tem uma variavel local chamada `textos`
 from .textos import forma, quantos
 
-LARGURA, ALTURA = 560, 300
-MARGEM_DO_VER_TUDO = 16                          # pixels de folga em volta do "Ver tudo"
+LARGURA, ALTURA = 560, 300                      # o que o desenho pede; a grade da o tamanho
+# As medidas em pixels sao de uma tela comum (96 pontos por polegada): com o zoom do Windows,
+# crescem junto (tema.px)
+MARGEM_DO_VER_TUDO = 16                          # folga em volta do "Ver tudo"
 MAX_AMOSTRAS = 3                                # amostras de cor ao lado da caixa da camada
-COR_DA_MARCA = "#0067c0"                        # a caixa marcada: o azul do Windows 11
-COR_DA_DIVISORIA = "#d9d9d9"                    # a linha entre as colunas da lista
 FATOR_DO_ZOOM = 1.25
-LIMITE_DO_CLIQUE = 4                            # pixels: abaixo disto o arrasto e um clique
-RAIO_DO_CLIQUE = 6                              # pixels: a linha mais perto que isto e a clicada
-FOLGA_DO_TEXTO = 2                              # pixels em volta da caixa do texto que ainda o escolhem
+LIMITE_DO_CLIQUE = 4                            # abaixo disto o arrasto e um clique
+RAIO_DO_CLIQUE = 6                              # a linha mais perto que isto e a clicada
+FOLGA_DO_TEXTO = 2                              # em volta da caixa do texto, ainda o escolhe
 CONTROL = 0x0004                                # bit do Ctrl em event.state
+# A lista e o desenho ficam lado a lado (cada um com a altura toda) quando o painel tem esta
+# largura; mais estreito, o desenho vai para baixo da lista. Numa tela de 1366 x 768 o painel
+# fica com uns 800: lado a lado, a lista mostra o dobro de linhas e o desenho nao some.
+LARGURA_LADO_A_LADO = 720
+LARGURA_DA_LISTA = 440                          # lado a lado: a lista tem pelo menos isto...
+PARTE_DA_LISTA = 0.4                            # ...ou esta fracao do painel, ate...
+LARGURA_MAXIMA_DA_LISTA = 600                   # ...isto; o resto e do desenho
+# Um embaixo do outro: a lista mostra de 3 a 8 linhas, o que couber deixando ao desenho pelo
+# menos DESENHO_MINIMO de altura (a lista rola; o desenho, nao). Se nem 3 linhas cabem, so a
+# lista aparece: o botao "Ampliar desenho", na linha do titulo, mostra o desenho
+LINHAS_DA_LISTA = (3, 8)
+DESENHO_MINIMO = 210
+# o desenho espera o tamanho da tela parar de mudar por isto (ms) antes de ser refeito: cada
+# desenho para a janela por uns 70 ms, e a janela se arrumando muda o tamanho varias vezes
+ESPERA_DO_TAMANHO = 150
+DICA_DO_MOUSE = ("Roda do mouse: zoom  ·  Arrastar: move o desenho  ·  Clique: escolhe a "
+                 "linha ou o texto  ·  Ctrl+clique: escolhe mais de uma")
 
 
 def _hex(rgb):
@@ -80,20 +102,18 @@ def _misturar(cor, outra, quanto):
 
 class _Fotos:
     """As imagens da coluna da camada: a caixa de marcar, com os tres estados, e as amostras
-    das cores, desenhadas pixel a pixel no tamanho da tela (o glifo da fonte saia miudo e
-    quase do tamanho da amostra, e as duas coisas se confundiam)."""
+    das cores ao lado, numa imagem so (a lista do Tk tem uma imagem por linha). A caixa e a
+    das outras caixas de marcar da janela (tema.py), um pouco menor; a amostra tem a borda um
+    pouco mais escura que a cor, para o branco e o amarelo aparecerem no fundo branco."""
 
     def __init__(self, mestre):
         self.mestre = mestre
-        try:
-            escala = float(mestre.tk.call("tk", "scaling")) / (96.0 / 72.0)
-        except (tk.TclError, ValueError):
-            escala = 1.0
-        escala = max(escala, 1.0)
-        self.lado = int(round(13 * escala))
-        self.amostra = int(round(10 * escala))
-        self.vao = max(2, int(round(3 * escala)))
-        self.entre = int(round(8 * escala))
+        t = tema.aplicar(mestre)
+        self.escala = t.escala
+        self.lado = t.px(18)
+        self.amostra = t.px(12)
+        self.vao = max(2, t.px(3))
+        self.entre = t.px(8)
         self._guardadas = {}
 
     def desenhar(self, estado, cores, ativa=True, lugares=MAX_AMOSTRAS):
@@ -107,52 +127,38 @@ class _Fotos:
         return foto
 
     def _nova(self, estado, cores, ativa, lugares):
-        lado, amostra = self.lado, self.amostra
+        s, lado, amostra = self.escala, self.lado, self.amostra
         largura = lado + self.entre + lugares * (amostra + self.vao) - self.vao
-        foto = tk.PhotoImage(master=self.mestre, width=largura, height=lado)
-        self._caixa(foto, estado, ativa)
+        xs, ys = tema._grade(largura, lado)
+        camadas = self._caixa(xs, ys, estado, ativa)
         x, y = lado + self.entre, (lado - amostra) // 2
+        raio = 2.5 * s
         for cor in list(cores)[:lugares]:
-            foto.put(_misturar(cor, "#000000", 0.35), to=(x, y, x + amostra, y + amostra))
-            foto.put(cor, to=(x + 1, y + 1, x + amostra - 1, y + amostra - 1))
+            fora = tema._retangulo(xs, ys, x, y, x + amostra, y + amostra, raio)
+            dentro = tema._retangulo(xs, ys, x + 1, y + 1, x + amostra - 1, y + amostra - 1,
+                                     max(0.0, raio - 1))
+            camadas.append((fora, _misturar(cor, "#000000", 0.35), 1.0))
+            camadas.append((dentro, cor, 1.0))
             x += amostra + self.vao
-        return foto
+        dados = base64.b64encode(tema.png(tema._compor(largura, lado, camadas)))
+        return tk.PhotoImage(master=self.mestre, format="png", data=dados.decode("ascii"))
 
-    def _caixa(self, foto, estado, ativa):
-        s = self.lado
+    def _caixa(self, xs, ys, estado, ativa):
+        s, c = self.escala, self.lado
+        raio, g = 3.5 * s, 1.5 * s
+        fora = tema._retangulo(xs, ys, 0.5, 0.5, c - 0.5, c - 0.5, raio)
+        dentro = tema._retangulo(xs, ys, 0.5 + g, 0.5 + g, c - 0.5 - g, c - 0.5 - g,
+                                 max(0.0, raio - g))
         if not ativa:
-            borda, fundo = "#c6c6c6", "#f3f3f3"
-        elif estado == "vazia":
-            borda, fundo = "#858585", "#ffffff"
-        else:
-            borda = fundo = COR_DA_MARCA
-        foto.put(borda, to=(0, 0, s, s))
-        foto.put(fundo, to=(1, 1, s - 1, s - 1))
-        for x, y in ((0, 0), (s - 1, 0), (0, s - 1), (s - 1, s - 1)):
-            foto.transparency_set(x, y, True)              # os cantos arredondados
-        if not ativa:
-            return
-        grossura = max(2, int(round(s / 6.5)))
+            return [(fora, tema.BORDA_DESLIGADA, 1.0), (dentro, tema.CAMPO_DESLIGADO, 1.0)]
+        if estado == "vazia":
+            return [(fora, tema.BORDA_CAMPO_HOVER, 1.0), (dentro, tema.CARTAO, 1.0)]
         if estado == "marcada":
-            self._risco(foto, ((0.24, 0.52), (0.42, 0.70), (0.76, 0.30)), max(1.6, s / 7.0))
-        elif estado == "parcial":
-            topo = (s - grossura) // 2
-            foto.put("#ffffff", to=(int(s * 0.25), topo, s - int(s * 0.25), topo + grossura))
-
-    def _risco(self, foto, pontos, grossura):
-        """O visto, em branco sobre o azul: a linha pelos `pontos` (fracoes do lado da caixa),
-        com a borda suave (cada pixel leva o tanto de branco que o traco cobre dele)."""
-        s = self.lado
-        segmentos = [((x0 * s, y0 * s), (x1 * s, y1 * s))
-                     for (x0, y0), (x1, y1) in zip(pontos, pontos[1:])]
-        meia = grossura / 2.0
-        for py in range(1, s - 1):
-            for px in range(1, s - 1):
-                c = (px + 0.5, py + 0.5)
-                d = min(_distancia(c, a, b) for a, b in segmentos)
-                cobre = min(1.0, max(0.0, meia + 0.5 - d))
-                if cobre > 0:
-                    foto.put(_misturar(COR_DA_MARCA, "#ffffff", cobre), (px, py))
+            risco = tema._traco(xs, ys, [(0.25 * c, 0.53 * c), (0.43 * c, 0.71 * c),
+                                         (0.76 * c, 0.31 * c)], 2.0 * s)
+        else:                                                    # parcial: um traco
+            risco = tema._traco(xs, ys, [(0.28 * c, 0.5 * c), (0.72 * c, 0.5 * c)], 2.1 * s)
+        return [(fora, tema.PRIMARIA, 1.0), (risco, "#ffffff", 1.0)]
 
 
 def _distancia(p, a, b):
@@ -165,10 +171,25 @@ def _distancia(p, a, b):
     return ((p[0] - ax - t * dx) ** 2 + (p[1] - ay - t * dy) ** 2) ** 0.5
 
 
-class PainelCamadas(ttk.LabelFrame):
+def _vao(widget):
+    """O espaco de cima mais o de baixo do widget no grid (pady)."""
+    pady = widget.grid_info().get("pady", 0)
+    partes = pady.split() if isinstance(pady, str) else (
+        list(pady) if isinstance(pady, (tuple, list)) else [pady])
+    valores = [int(float(str(v))) for v in partes]
+    return 2 * valores[0] if len(valores) == 1 else sum(valores)
+
+
+def _altura_com_vao(widget):
+    return widget.winfo_reqheight() + _vao(widget)
+
+
+class PainelCamadas(ttk.Frame):
 
     def __init__(self, pai, ao_registrar=None, ao_ampliar=None):
-        super().__init__(pai, text=" Camadas que vão para a conversão ", padding=8)
+        t = self._t = tema.aplicar(pai)
+        super().__init__(pai, style="Cartao.TFrame",
+                         padding=(t.px(20), t.px(12), t.px(20), t.px(14)))
         self.ao_registrar = ao_registrar or (lambda _texto: None)
         # quem esta em volta abre espaco para o desenho grande (ver ampliar)
         self.ao_ampliar = ao_ampliar or (lambda _ligado: None)
@@ -204,12 +225,15 @@ class PainelCamadas(ttk.LabelFrame):
         self._silencio = False
         self._sem_aviso_de_ocultas = False
         self._depois_render = None
+        self._tamanho_desenhado = None
         self._depois_fila = None
         self._arrasto = None
         self._foto = None
+        self._modo = None                    # lista e desenho lado a lado ou nao (_arrumar)
+        self._depois_arrumar = None
 
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
         self.mensagem_de_estado = tk.StringVar()
         self.resumo = tk.StringVar()
         self.detalhe = tk.StringVar()
@@ -220,6 +244,7 @@ class PainelCamadas(ttk.LabelFrame):
         self.separar_por_cor = tk.BooleanVar(value=False)
         self.busca = tk.StringVar()
 
+        self._montar_cabecalho()
         self._montar_estado()
         self._montar_corpo()
         self.mostrar_ocultas.trace_add("write", self._ao_alternar_ocultas)
@@ -227,70 +252,120 @@ class PainelCamadas(ttk.LabelFrame):
 
     # ------------------------------------------------------------------
     # montagem
+    def _montar_cabecalho(self):
+        t = self._t
+        cabecalho = self._cabecalho = ttk.Frame(self)
+        cabecalho.grid(row=0, column=0, sticky="we", pady=(0, t.px(10)))
+        cabecalho.columnconfigure(1, weight=1)
+        icone = t.icone("camadas", tema.PRIMARIA, 20)
+        if icone:
+            ttk.Label(cabecalho, image=icone).grid(row=0, column=0, padx=(0, t.px(10)))
+        self.titulo = ttk.Label(cabecalho, text="Camadas que vão para a conversão",
+                                style="Secao.TLabel", wraplength=t.px(320))
+        self.titulo.grid(row=0, column=1, sticky="we")
+        quebrar(self.titulo)                     # estreito, o titulo quebra e os botoes ficam
+        # os botoes do desenho ficam na linha do titulo: a vista mesmo quando o desenho nao
+        # cabe embaixo da lista (zoom grande do Windows) e sem gastar uma linha do desenho
+        f = self._ferramentas = ttk.Frame(cabecalho)
+        f.grid(row=0, column=2, sticky="e", padx=(t.px(12), 0))
+        self.botao_ver_tudo = ttk.Button(f, text="Ver tudo", image=t.icone("ver_tudo") or "",
+                                         command=self.ver_tudo)
+        self.botao_ver_tudo.grid(row=0, column=0)
+        self.botao_ampliar = ttk.Button(f, text="Ampliar desenho", image=t.icone("ampliar") or "",
+                                        command=self.alternar_ampliado)
+        self.botao_ampliar.grid(row=0, column=1, padx=(t.px(8), 0))
+        f.grid_remove()                          # so com o desenho na tela (ver _estado)
+
+    # o icone grande do quadro de estado: (nome, cor)
+    ICONE_DO_ESTADO = {"vazio": ("camadas", tema.POLEGAR_HOVER),
+                       "carregando": ("camadas", tema.PRIMARIA),
+                       "erro": ("erro", tema.ERRO),
+                       "sem_geometria": ("aviso", tema.AVISO)}
+
     def _montar_estado(self):
-        self.quadro_estado = ttk.Frame(self)
-        self.quadro_estado.columnconfigure(0, weight=1)
-        self.rotulo_estado = ttk.Label(self.quadro_estado, textvariable=self.mensagem_de_estado,
-                                       wraplength=440, justify="center", anchor="center")
-        self.rotulo_estado.grid(row=0, column=0, pady=(60, 8), padx=20)
-        self.progresso = ttk.Progressbar(self.quadro_estado, mode="indeterminate", length=240)
-        self.botao_repetir = ttk.Button(self.quadro_estado, text="Tentar de novo",
+        """Sem desenho na tela (nenhum escolhido, lendo, erro...): uma frase no meio do cartao,
+        com um icone grande em cima."""
+        t = self._t
+        q = self.quadro_estado = ttk.Frame(self)
+        q.columnconfigure(0, weight=1)
+        q.rowconfigure(0, weight=1)
+        q.rowconfigure(5, weight=2)
+        self.icone_estado = ttk.Label(q)
+        self.icone_estado.grid(row=1, column=0, pady=(0, t.px(12)))
+        self.rotulo_estado = ttk.Label(q, textvariable=self.mensagem_de_estado,
+                                       wraplength=t.px(440), justify="center", anchor="center")
+        self.rotulo_estado.grid(row=2, column=0, padx=t.px(24))
+        # as linhas nao passam de 440 (frase de largura toda nao se le), nem da largura do
+        # cartao
+        q.bind("<Configure>", lambda e: self.rotulo_estado.configure(
+            wraplength=max(t.px(120), min(t.px(440), e.width - t.px(48)))), add="+")
+        self.progresso = ttk.Progressbar(q, mode="indeterminate", length=t.px(240))
+        self.botao_repetir = ttk.Button(q, text="Tentar de novo",
+                                        image=t.icone("repetir") or "",
                                         command=self._tentar_de_novo)
 
     def _montar_corpo(self):
+        t = self._t
         c = self.corpo = ttk.Frame(self)
-        c.columnconfigure(0, weight=1)
-        # a lista fica com as linhas dela (tem barra de rolagem); a altura que sobra na
-        # janela vai toda para o desenho
-        c.rowconfigure(1, weight=0)
-        c.rowconfigure(7, weight=1)
+        c.bind("<Configure>", self._agendar_arrumacao, add="+")
 
-        barra = ttk.Frame(c)
+        # ---- a lista e o que diz respeito a ela
+        e = self._lado_da_lista = ttk.Frame(c)
+        e.columnconfigure(0, weight=1)
+        e.rowconfigure(1, weight=1)                  # lado a lado, a lista fica com a altura
+        e.bind("<Configure>", self._agendar_arrumacao, add="+")
+
+        barra = ttk.Frame(e)
         barra.grid(row=0, column=0, sticky="we")
         barra.columnconfigure(1, weight=1)
-        ttk.Label(barra, text="Buscar camada:").grid(row=0, column=0, padx=(0, 6))
-        self.campo_busca = ttk.Entry(barra, textvariable=self.busca)
+        ttk.Label(barra, text="Buscar camada", image=t.icone("buscar", tema.TEXTO_SUAVE) or "",
+                  compound="left").grid(row=0, column=0, padx=(0, t.px(8)))
+        self.campo_busca = ttk.Entry(barra, textvariable=self.busca, width=10)
         self.campo_busca.grid(row=0, column=1, sticky="we")
         self.busca.trace_add("write", lambda *_: self.filtrar(self.busca.get(), _do_campo=True))
-        ttk.Button(barra, text="Limpar", width=7,
-                   command=lambda: self.filtrar("")).grid(row=0, column=2, padx=(4, 16))
-        ttk.Button(barra, text="Marcar todas", command=self.marcar_todas
-                   ).grid(row=0, column=3, padx=(0, 4))
-        ttk.Button(barra, text="Desmarcar todas", command=self.desmarcar_todas
-                   ).grid(row=0, column=4)
+        ttk.Button(barra, text="Limpar busca", image=t.icone("limpar") or "",
+                   command=lambda: self.filtrar("")).grid(row=0, column=2, padx=(t.px(8), 0))
 
-        quadro = ttk.Frame(c)
-        quadro.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
+        quadro = ttk.Frame(e)
+        quadro.grid(row=1, column=0, sticky="nsew", pady=(t.px(8), 0))
         quadro.columnconfigure(0, weight=1)
         quadro.rowconfigure(0, weight=1)
         fonte = tkfont.nametofont("TkDefaultFont")
-        negrito = fonte.copy()
-        negrito.configure(weight="bold")
-        self._negrito = negrito                      # o Tk perde a fonte se o Python a descarta
         estilo = ttk.Style(self)
         # linhas mais altas que o padrao do Windows: a caixa e as amostras respiram
-        estilo.configure("Camadas.Treeview",
-                         rowheight=max(fonte.metrics("linespace"), self._fotos.lado) + 9)
+        self._altura_da_linha = max(fonte.metrics("linespace"), self._fotos.lado) + t.px(10)
+        estilo.configure("Camadas.Treeview", rowheight=self._altura_da_linha)
         self.arvore = ttk.Treeview(quadro, columns=("conteudo", "vai"), style="Camadas.Treeview",
-                                   show="tree headings", height=8, selectmode="browse")
+                                   show="tree headings", height=LINHAS_DA_LISTA[1],
+                                   selectmode="browse")
         self.arvore.heading("#0", text="Camada", anchor="center")
         self.arvore.heading("conteudo", text="O que tem", anchor="center")
         self.arvore.heading("vai", text="Na conversão", anchor="center")
-        self.arvore.column("#0", width=250, minwidth=160, stretch=True)
-        self.arvore.column("conteudo", width=170, minwidth=110, stretch=True)
-        self.arvore.column("vai", width=140, minwidth=90, stretch=False)
-        self.arvore.tag_configure("apagada", foreground="#8a8a8a")
-        self.arvore.tag_configure("marcada", font=negrito)
+        # pedem juntas a largura minima da lista lado a lado; crescem com ela
+        self.arvore.column("#0", width=t.px(210), minwidth=t.px(150), stretch=True)
+        self.arvore.column("conteudo", width=t.px(115), minwidth=t.px(90), stretch=True)
+        self.arvore.column("vai", width=t.px(115), minwidth=t.px(90), stretch=False)
+        self.arvore.tag_configure("apagada", foreground=tema.DESLIGADO_TEXTO)
+        self.arvore.tag_configure("marcada", font="ConversorForte")
         self.arvore.grid(row=0, column=0, sticky="nsew")
         rolagem = ttk.Scrollbar(quadro, orient="vertical", command=self.arvore.yview)
-        rolagem.grid(row=0, column=1, sticky="ns")
-        self.arvore.config(yscrollcommand=rolagem.set)
+        rolagem.grid(row=0, column=1, sticky="ns", padx=(t.px(4), 0))
+        rolagem.grid_remove()
+
+        def rolar(primeiro, ultimo):
+            # a barra so aparece quando a lista nao cabe
+            rolagem.set(primeiro, ultimo)
+            if float(primeiro) <= 0.0 and float(ultimo) >= 1.0:
+                rolagem.grid_remove()
+            else:
+                rolagem.grid()
+        self.arvore.config(yscrollcommand=rolar)
         self.arvore.bind("<Button-1>", self._clique_na_lista)
         self.arvore.bind("<<TreeviewSelect>>", self._ao_selecionar)
         self.arvore.bind("<space>", self._espaco)
         # o ttk nao desenha a divisao das colunas: uma linha fina por cima, onde cada coluna
         # comeca, refeita quando a lista muda de tamanho ou uma coluna e arrastada
-        self._divisorias = [tk.Frame(self.arvore, width=1, background=COR_DA_DIVISORIA,
+        self._divisorias = [tk.Frame(self.arvore, width=1, background=tema.BORDA_CARTAO,
                                      borderwidth=0, highlightthickness=0) for _ in range(2)]
         self._depois_divisorias = None
         for evento in ("<Configure>", "<B1-Motion>", "<ButtonRelease-1>"):
@@ -298,57 +373,76 @@ class PainelCamadas(ttk.LabelFrame):
 
         # a busca que nao acha nada: o aviso aparece no meio da lista vazia, por cima dela
         # (numa linha propria, ele empurraria o desenho para baixo)
-        fundo = estilo.lookup("Treeview", "fieldbackground") or "white"
-        self.rotulo_busca = ttk.Label(quadro, textvariable=self.aviso_busca, foreground="#555",
-                                      background=fundo, wraplength=420, justify="center")
+        self.rotulo_busca = ttk.Label(quadro, textvariable=self.aviso_busca, style="Ajuda.TLabel",
+                                      wraplength=t.px(320), justify="center")
 
-        opcoes = ttk.Frame(c)
-        opcoes.grid(row=3, column=0, sticky="w", pady=(6, 0))
-        ttk.Checkbutton(opcoes, text="Mostrar camadas desligadas no AutoCAD",
-                        variable=self.mostrar_ocultas).grid(row=0, column=0, padx=(0, 18))
-        ttk.Checkbutton(opcoes, text="Na saída, uma camada do QGIS para cada cor",
-                        variable=self.separar_por_cor).grid(row=0, column=1)
+        acoes = Fileira(e)
+        acoes.grid(row=2, column=0, sticky="we", pady=(t.px(8), 0))
+        acoes.adicionar(ttk.Button(acoes, text="Marcar todas",
+                                   image=t.icone("marcar_todas") or "",
+                                   command=self.marcar_todas))
+        acoes.adicionar(ttk.Button(acoes, text="Desmarcar todas",
+                                   image=t.icone("desmarcar") or "",
+                                   command=self.desmarcar_todas))
+
+        opcoes = Fileira(e, vao=20)
+        opcoes.grid(row=3, column=0, sticky="we", pady=(t.px(10), 0))
+        opcoes.adicionar(ttk.Checkbutton(opcoes, text="Mostrar camadas desligadas no AutoCAD",
+                                         variable=self.mostrar_ocultas))
+        opcoes.adicionar(ttk.Checkbutton(opcoes, text="Na saída, uma camada do QGIS para cada cor",
+                                         variable=self.separar_por_cor))
         # o que sai da frente quando o desenho e ampliado
-        self._partes_da_lista = (barra, quadro, opcoes)
+        self._partes_da_lista = (barra, quadro, acoes, opcoes)
 
-        # o resumo e o detalhe moram num espaco de altura fixa, de quatro linhas de texto:
-        # a frase muda sem mexer no desenho embaixo (ele pulava 15 pixels ao marcar a
-        # primeira camada: "nada escolhido" ocupava duas linhas, e "vai para a conversao",
-        # uma; o desenho se reenquadrava no tamanho novo)
-        textos = ttk.Frame(c)
-        textos.grid(row=4, column=0, sticky="nwe", pady=(8, 6))
+        # o resumo e o detalhe moram num espaco de altura fixa, de duas linhas de cada: a frase
+        # muda sem mexer no desenho (ele pulava 15 pixels ao marcar a primeira camada: "nada
+        # escolhido" ocupava duas linhas, e "vai para a conversao", uma; o desenho se
+        # reenquadrava no tamanho novo)
+        textos = ttk.Frame(e)
+        textos.grid(row=4, column=0, sticky="nwe", pady=(t.px(12), 0))
         textos.columnconfigure(0, weight=1)
         self._rotulos_de_texto = (
-            ttk.Label(textos, textvariable=self.resumo, wraplength=560, justify="left"),
-            ttk.Label(textos, textvariable=self.detalhe, wraplength=560, justify="left",
-                      foreground="#555"))
-        self._rotulos_de_texto[0].grid(row=0, column=0, sticky="nw")
-        self._rotulos_de_texto[1].grid(row=1, column=0, sticky="nw", pady=(2, 0))
-        sonda = ttk.Label(textos, text="1\n2")
-        duas_linhas = sonda.winfo_reqheight()
-        sonda.destroy()
-        c.rowconfigure(4, minsize=2 * duas_linhas + 2 + 8 + 6)
-        textos.bind("<Configure>", self._ao_mudar_a_largura_dos_textos)
+            ttk.Label(textos, textvariable=self.resumo, style="Forte.TLabel", justify="left",
+                      wraplength=t.px(420)),
+            ttk.Label(textos, textvariable=self.detalhe, style="Ajuda.TLabel", justify="left",
+                      wraplength=t.px(420)))
+        self._rotulos_de_texto[0].grid(row=0, column=0, sticky="we")
+        self._rotulos_de_texto[1].grid(row=1, column=0, sticky="we", pady=(t.px(2), 0))
+        for rotulo in self._rotulos_de_texto:
+            quebrar(rotulo)
+        def altura(texto, estilo_):
+            sonda = ttk.Label(textos, text=texto, style=estilo_)
+            medida = sonda.winfo_reqheight()
+            sonda.destroy()
+            return medida
+        folga = t.px(2) + t.px(12)
+        # o espaco guardado para a frase e o detalhe, por modo (ver _dispor): um embaixo do
+        # outro, duas linhas de cada (o desenho embaixo nao pula quando a frase muda); lado a
+        # lado e ampliado, uma de cada (na largura toda, cabe); so a lista, nada (nao ha
+        # desenho para pular, e a altura e da lista: no zoom de 125% numa tela de 1366 x 768
+        # a reserva comia as linhas da lista)
+        self._reserva_dos_textos = {
+            "pilha": altura("1\n2", "Forte.TLabel") + altura("1\n2", "Ajuda.TLabel") + folga,
+            "lado": altura("1", "Forte.TLabel") + altura("1", "Ajuda.TLabel") + folga,
+            "lista": 0}
+        e.rowconfigure(4, minsize=self._reserva_dos_textos["pilha"])
 
-        ferramentas = ttk.Frame(c)
-        ferramentas.grid(row=6, column=0, sticky="we")
-        ttk.Button(ferramentas, text="Ver tudo", width=9, command=self.ver_tudo
-                   ).grid(row=0, column=0)
-        self.botao_ampliar = ttk.Button(ferramentas, text="Ampliar desenho",
-                                        command=self.alternar_ampliado)
-        self.botao_ampliar.grid(row=0, column=1, padx=(6, 0))
-        ttk.Label(ferramentas, foreground="#555",
-                  text="Roda: zoom  ·  Arrastar: mover  ·  Clique: escolhe a linha ou o texto  ·  "
-                       "Ctrl+clique: soma"
-                  ).grid(row=0, column=2, sticky="w", padx=(12, 0))
-
-        self.tela = tk.Canvas(c, width=LARGURA, height=ALTURA, background=_hex(pr.FUNDO),
-                              highlightthickness=1, highlightbackground="#555", takefocus=True)
-        self.tela.grid(row=7, column=0, sticky="nsew", pady=(4, 0))
+        # ---- o desenho
+        d = self._lado_do_desenho = ttk.Frame(c)
+        d.columnconfigure(0, weight=1)
+        d.rowconfigure(0, weight=1)
+        self.tela = tk.Canvas(d, width=LARGURA, height=ALTURA, background=_hex(pr.FUNDO),
+                              highlightthickness=1, highlightbackground=tema.BORDA_CARTAO,
+                              highlightcolor=tema.PRIMARIA, borderwidth=0, takefocus=True)
+        self.tela.grid(row=0, column=0, sticky="nsew")
+        self.dica = ttk.Label(d, text=DICA_DO_MOUSE, style="Pequena.TLabel", justify="left",
+                              wraplength=t.px(600))
+        self.dica.grid(row=1, column=0, sticky="we", pady=(t.px(6), 0))
+        quebrar(self.dica)
         self._item = self.tela.create_image(0, 0, anchor="nw")
-        self._texto = self.tela.create_text(LARGURA / 2, ALTURA / 2, fill="#9aa0a6", text="",
-                                            width=LARGURA - 60, justify="center",
-                                            font=("Segoe UI", 10))
+        self._texto = self.tela.create_text(LARGURA / 2, ALTURA / 2, fill=tema.TEXTO_SUAVE,
+                                            text="", width=LARGURA - 60, justify="center",
+                                            font="TkDefaultFont")
         self.tela.bind("<Configure>", self._ao_redimensionar)
         self.tela.bind("<MouseWheel>", self._roda)
         self.tela.bind("<ButtonPress-1>", self._apertou)
@@ -360,22 +454,117 @@ class PainelCamadas(ttk.LabelFrame):
             self.tela.bind(tecla, lambda e: self._zoom_no_centro(1 / FATOR_DO_ZOOM))
         self.tela.bind("<Key-0>", lambda e: self.ver_tudo())
 
-        aviso = ttk.Frame(c)
-        aviso.grid(row=8, column=0, sticky="we", pady=(6, 0))
-        aviso.columnconfigure(0, weight=1)
-        self.rotulo_fora = ttk.Label(aviso, textvariable=self.aviso_fora, foreground="#b35c00",
-                                     wraplength=520, justify="left")
+        # feicoes muito longe do resto: o aviso e a caixa de deixa-las de fora
+        self._quadro_fora = ttk.Frame(d)
+        self._quadro_fora.columnconfigure(0, weight=1)
+        self.rotulo_fora = ttk.Label(self._quadro_fora, textvariable=self.aviso_fora,
+                                     style="Aviso.TLabel", justify="left",
+                                     wraplength=t.px(420))
+        self.rotulo_fora.grid(row=0, column=0, sticky="we")
+        quebrar(self.rotulo_fora)
         self.caixa_fora = ttk.Checkbutton(
-            aviso, text="Deixar de fora essas feições (recomendado)", variable=self.ignorar_fora)
+            self._quadro_fora, text="Deixar de fora essas feições (recomendado)",
+            variable=self.ignorar_fora)
+        self.caixa_fora.grid(row=1, column=0, sticky="w", pady=(t.px(4), 0))
+        self._dispor("pilha")
+
+    # ------------------------------------------------------------------
+    # a lista ao lado do desenho, ou em cima dele
+    def _dispor(self, modo):
+        """"lado": a lista a esquerda e o desenho a direita, os dois com a altura toda.
+        "pilha": o desenho embaixo da lista, com a altura que sobra. "lista": so a lista (o
+        desenho nao cabe embaixo dela; "Ampliar desenho" mostra)."""
+        # a reserva da frase muda tambem com o ampliado (que fica em "pilha"): conferida a cada
+        # chamada. Sem o desenho na tela, "Ver tudo" fica cinza; ele nao sai, para o titulo do
+        # quadro nao mudar de altura com o modo (ver _arrumar)
+        self._lado_da_lista.rowconfigure(
+            4, minsize=self._reserva_dos_textos["lado" if self.ampliado else modo])
+        self.botao_ver_tudo.state(["disabled"] if modo == "lista" else ["!disabled"])
+        if modo == self._modo:
+            return
+        t = self._t
+        self._modo = modo
+        c, e, d = self.corpo, self._lado_da_lista, self._lado_do_desenho
+        if modo == "lado":
+            e.grid(row=0, column=0, sticky="nsew", padx=(0, t.px(20)), pady=0)
+            d.grid(row=0, column=1, sticky="nsew", pady=0)
+            c.columnconfigure(0, weight=0)
+            c.columnconfigure(1, weight=1, minsize=0)
+            c.rowconfigure(0, weight=1)
+            c.rowconfigure(1, weight=0)
+            self.arvore.configure(height=LINHAS_DA_LISTA[0])     # cresce com a coluna
+            return
+        e.grid(row=0, column=0, sticky="nsew", padx=0, pady=0)
+        c.columnconfigure(0, weight=1, minsize=0)
+        c.columnconfigure(1, weight=0, minsize=0)
+        if modo == "pilha":
+            d.grid(row=1, column=0, sticky="nsew", pady=(t.px(12), 0))
+            c.rowconfigure(0, weight=0)
+            c.rowconfigure(1, weight=1)
+        else:
+            d.grid_remove()
+            c.rowconfigure(0, weight=1)
+            c.rowconfigure(1, weight=0)
+            self.arvore.configure(height=LINHAS_DA_LISTA[0])     # cresce com a coluna
+
+    @property
+    def lado_a_lado(self):
+        return self._modo == "lado"
+
+    def _agendar_arrumacao(self, _evento=None):
+        if self._depois_arrumar is None:
+            self._depois_arrumar = self.after_idle(self._arrumar)
+
+    def _arrumar(self):
+        """Escolhe lado a lado ou um embaixo do outro pela largura do painel (ampliado, a lista
+        sai e o desenho fica com a largura toda) e, um embaixo do outro, quantas linhas a lista
+        mostra: as que cabem deixando ao desenho pelo menos DESENHO_MINIMO."""
+        self._depois_arrumar = None
+        t = self._t
+        largura, altura = self.corpo.winfo_width(), self.corpo.winfo_height()
+        if largura <= 1 or altura <= 1:                          # ainda fora da tela
+            return
+        if self.ampliado:
+            self._dispor("pilha")
+            return
+        if largura >= t.px(LARGURA_LADO_A_LADO):
+            self._dispor("lado")
+            lista = min(t.px(LARGURA_MAXIMA_DA_LISTA),
+                        max(t.px(LARGURA_DA_LISTA), int(largura * PARTE_DA_LISTA)))
+            self.corpo.columnconfigure(0, minsize=lista + t.px(20))
+            return
+        linha = self._altura_da_linha
+        # medido pelas pecas, como fica com o desenho embaixo ("pilha"), qualquer que seja o
+        # modo de agora: a reserva da frase muda com o modo, e medir o modo atual fazia a
+        # "lista" achar que a pilha cabia e a "pilha" achar que nao, sem parar (a janela
+        # travava). As pecas em si nao mudam de altura com o modo.
+        barra, quadro, acoes, opcoes = self._partes_da_lista
+        textos = self._rotulos_de_texto[0].master
+        lista_sem_linhas = (
+            sum(_altura_com_vao(w) for w in (barra, acoes, opcoes))
+            + _vao(quadro) + self.arvore.winfo_reqheight()
+            - int(self.arvore.cget("height")) * linha
+            + max(self._reserva_dos_textos["pilha"], _altura_com_vao(textos)))
+        desenho_sem_tela = sum(_altura_com_vao(w) for w in self._lado_do_desenho.grid_slaves()
+                               if w is not self.tela)
+        sobra = (altura - lista_sem_linhas - t.px(12) - desenho_sem_tela
+                 - t.px(DESENHO_MINIMO))
+        if sobra < LINHAS_DA_LISTA[0] * linha:
+            self._dispor("lista")
+            return
+        self._dispor("pilha")
+        linhas = min(LINHAS_DA_LISTA[1], sobra // linha)
+        if linhas != int(self.arvore.cget("height")):
+            self.arvore.configure(height=linhas)
 
     def _mostrar(self, qual):
         """Mostra o quadro de estado (vazio, carregando, erro...) ou a lista com o desenho."""
         if qual == "corpo":
             self.quadro_estado.grid_remove()
-            self.corpo.grid(row=0, column=0, sticky="nsew")
+            self.corpo.grid(row=1, column=0, sticky="nsew")
         else:
             self.corpo.grid_remove()
-            self.quadro_estado.grid(row=0, column=0, sticky="nsew")
+            self.quadro_estado.grid(row=1, column=0, sticky="nsew")
 
     # ------------------------------------------------------------------
     # estados
@@ -385,14 +574,20 @@ class PainelCamadas(ttk.LabelFrame):
         self.estado = estado
         self.mensagem_de_estado.set(mensagem)
         self._mostrar("corpo" if estado == "pronto" else "estado")
+        if estado == "pronto":
+            self._ferramentas.grid()
+        else:
+            self._ferramentas.grid_remove()
+        nome, cor = self.ICONE_DO_ESTADO.get(estado, ("camadas", tema.POLEGAR_HOVER))
+        self.icone_estado.configure(image=self._t.icone(nome, cor, 40) or "")
         if estado == "carregando":
-            self.progresso.grid(row=1, column=0)
+            self.progresso.grid(row=3, column=0, pady=(self._t.px(16), 0))
             self.progresso.start(14)
         else:
             self.progresso.stop()
             self.progresso.grid_remove()
         if estado == "erro":
-            self.botao_repetir.grid(row=2, column=0, pady=8)
+            self.botao_repetir.grid(row=4, column=0, pady=(self._t.px(16), 0))
         else:
             self.botao_repetir.grid_remove()
 
@@ -519,6 +714,11 @@ class PainelCamadas(ttk.LabelFrame):
         self._avisar_feicoes_longe()
         self._estado("pronto")
         self._popular()
+        # a lista e o desenho ja no lugar certo (lado a lado, um embaixo do outro...) antes do
+        # primeiro desenho: antes ele saia no tamanho de antes de a tela se arrumar e era
+        # refeito duas vezes, com o mapa pulando de lugar
+        self.update_idletasks()
+        self._arrumar()
         self.update_idletasks()
         self.ver_tudo()
 
@@ -526,8 +726,7 @@ class PainelCamadas(ttk.LabelFrame):
         p = self.previa
         if not p.fora_total:
             self.aviso_fora.set("")
-            self.rotulo_fora.grid_remove()
-            self.caixa_fora.grid_remove()
+            self._quadro_fora.grid_remove()
             return
         d = p.distancia_fora
         distancia = ("%.0f km" % (d / 1000.0)) if self.unidade_em_metros else "%.4g unidades" % d
@@ -542,8 +741,7 @@ class PainelCamadas(ttk.LabelFrame):
                 "%d feições (%s) estão a até %s do desenho. Parecem lixo do desenho: "
                 "na entrega cairiam longe do terreno, e a prévia ignora elas."
                 % (p.fora_total, nomes, distancia))
-        self.rotulo_fora.grid(row=0, column=0, sticky="w")
-        self.caixa_fora.grid(row=1, column=0, sticky="w")
+        self._quadro_fora.grid(row=2, column=0, sticky="we", pady=(self._t.px(8), 0))
         self.ignorar_fora.set(True)
 
     # ------------------------------------------------------------------
@@ -746,11 +944,6 @@ class PainelCamadas(ttk.LabelFrame):
         for linha, celula in zip(self._divisorias, caixas[1:]):
             linha.place(x=celula[0] - 1, y=topo, width=1, height=altura)
 
-    def _ao_mudar_a_largura_dos_textos(self, evento):
-        """O resumo e o detalhe quebram a linha na largura que o painel tem."""
-        for rotulo in self._rotulos_de_texto:
-            rotulo.configure(wraplength=max(200, evento.width - 4))
-
     def _inserir(self, pai, iid, chave, texto):
         self._iid[chave] = iid
         self._nome_de[iid] = chave
@@ -898,8 +1091,8 @@ class PainelCamadas(ttk.LabelFrame):
         self._popular()
         texto = texto.strip()
         if texto and not self._iid:
-            self.aviso_busca.set("Nenhuma camada tem \"%s\" no nome. Use Limpar para ver "
-                                 "todas." % texto)
+            self.aviso_busca.set("Nenhuma camada tem \"%s\" no nome. Use \"Limpar busca\" "
+                                 "para ver todas." % texto)
             self.rotulo_busca.place(in_=self.arvore, relx=0.5, rely=0.55, anchor="center")
         else:
             self.aviso_busca.set("")
@@ -979,7 +1172,7 @@ class PainelCamadas(ttk.LabelFrame):
             return
         caixa = self.previa.caixa_de_itens([self._camadas[c] for c in self._exibidas()],
                                            com_ocultas=self.mostrar_ocultas.get())
-        self._regiao = (caixa, MARGEM_DO_VER_TUDO) if caixa else None
+        self._regiao = (caixa, self._t.px(MARGEM_DO_VER_TUDO)) if caixa else None
         self._enquadrar()
         self._renderizar()
 
@@ -1013,7 +1206,11 @@ class PainelCamadas(ttk.LabelFrame):
                 parte.grid_remove()
             else:
                 parte.grid()                 # volta com as mesmas opcoes de antes
-        self.botao_ampliar.configure(text="Voltar ao normal (Esc)" if ligar else "Ampliar desenho")
+        self.botao_ampliar.configure(text="Voltar ao normal (Esc)" if ligar else "Ampliar desenho",
+                                     image=self._t.icone("reduzir" if ligar else "ampliar") or "")
+        if ligar:
+            self._dispor("pilha")
+        self._arrumar()
         topo = self.winfo_toplevel()
         if ligar:
             self._esc = topo.bind("<Escape>", lambda _e: self.ampliar(False), add="+")
@@ -1051,10 +1248,11 @@ class PainelCamadas(ttk.LabelFrame):
                          "Marque \"Mostrar camadas desligadas no AutoCAD\" para ver o desenho.")
             else:
                 texto = "Nenhuma camada tem pontos, linhas ou áreas para desenhar."
-            self.tela.itemconfigure(self._texto, text=texto)
+            self.tela.itemconfigure(self._texto, text=texto, width=max(120, largura - 48))
             self.tela.coords(self._texto, largura / 2, altura / 2)
             return
         self.tela.itemconfigure(self._texto, text="")
+        self._tamanho_desenhado = (largura, altura)
         img, self.ids = pr.desenhar(desenhos, self.vista, largura, altura,
                                     destaque=self._ids_do_destaque())
         self.imagem = img
@@ -1071,10 +1269,10 @@ class PainelCamadas(ttk.LabelFrame):
             return {self.indice[self.destaque]}
         return {self.indice[u.chave] for u in self._unidades_de.get(self.destaque, ())}
 
-    def _agendar_render(self):
+    def _agendar_render(self, espera=30, funcao=None):
         if self._depois_render:
             self.after_cancel(self._depois_render)
-        self._depois_render = self.after(30, self._render_agendado)
+        self._depois_render = self.after(espera, funcao or self._render_agendado)
 
     def _render_agendado(self):
         self._depois_render = None
@@ -1083,12 +1281,28 @@ class PainelCamadas(ttk.LabelFrame):
     def _ao_redimensionar(self, evento):
         if self.previa is None or self.estado != "pronto":
             return
+        if evento.width < 50 or evento.height < 50:
+            return                          # a tela ainda esta se arrumando
+        if self.vista is not None and self.tamanho() == self._tamanho_desenhado:
+            # so mudou de lugar, ou voltou ao tamanho do desenho: nada a refazer (e o zoom da
+            # roda, se estiver para ser desenhado, nao e cancelado)
+            return
+        # refeito quando o tamanho parar de mudar; ate la, o desenho e a vista continuam os
+        # de antes (o clique no desenho continua certo)
+        self._agendar_render(ESPERA_DO_TAMANHO, self._render_do_tamanho)
+
+    def _render_do_tamanho(self):
+        self._depois_render = None
+        if self.previa is None or self.estado != "pronto":
+            return
         if self.vista is None or self._regiao is None:
             self.ver_tudo()
             return
+        if self.tamanho() == self._tamanho_desenhado:
+            return                          # ja esta desenhado neste tamanho
         # o que a pessoa pediu para ver continua inteiro e no centro: tela maior, desenho maior
         self._enquadrar()
-        self._agendar_render()
+        self._renderizar()
 
     def _roda(self, evento):
         if self.vista is None:
@@ -1122,7 +1336,7 @@ class PainelCamadas(ttk.LabelFrame):
         a, self._arrasto = self._arrasto, None
         if not a:
             return
-        if abs(a[2]) + abs(a[3]) < LIMITE_DO_CLIQUE:
+        if abs(a[2]) + abs(a[3]) < self._t.px(LIMITE_DO_CLIQUE):
             self.clicar(evento.x, evento.y, ctrl=bool(getattr(evento, "state", 0) & CONTROL))
         elif self.vista is not None:
             self.vista.deslocar(a[2], a[3])
@@ -1139,14 +1353,16 @@ class PainelCamadas(ttk.LabelFrame):
             return None
         dx, dy = self.vista.para_desenho(x, y)
         camadas = {k[0] for k in self._exibidas()}
-        texto = self.previa.achar_texto(dx, dy, FOLGA_DO_TEXTO / self.vista.escala, camadas)
+        texto = self.previa.achar_texto(dx, dy, self._t.px(FOLGA_DO_TEXTO) / self.vista.escala,
+                                        camadas)
         if texto is not None:
             return texto
         indice = pr.camada_em(self.ids, x, y)
         if indice is None:
             return None
         u = self.previa.unidades[indice]
-        return self.previa.achar_grupo(dx, dy, RAIO_DO_CLIQUE / self.vista.escala, u.camada,
+        return self.previa.achar_grupo(dx, dy, self._t.px(RAIO_DO_CLIQUE) / self.vista.escala,
+                                       u.camada,
                                        u.cor, com_ocultas=self.mostrar_ocultas.get())
 
     def _texto_da_linha(self, gid):
@@ -1259,7 +1475,8 @@ class PainelCamadas(ttk.LabelFrame):
         self._pendentes = restantes
 
     def destroy(self):
-        for id_ in (self._depois_render, self._depois_fila, self._depois_divisorias):
+        for id_ in (self._depois_render, self._depois_fila, self._depois_divisorias,
+                    self._depois_arrumar):
             if id_:
                 try:
                     self.after_cancel(id_)

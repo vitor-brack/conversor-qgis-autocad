@@ -8,7 +8,8 @@ regra antiga nao voltar sem querer.
 Ficam de fora de proposito: "e/é", "esta/está", "tem/têm", "da/dá" (dependem do
 sentido, o teste nao saberia dizer), as docstrings e os comentarios (so o
 programador le) e as strings que parecem chave ou nome interno ('feicoes', 'vazio':
-uma palavra so, minuscula, sem pontuacao no fim).
+uma palavra so, minuscula, sem pontuacao no fim; e os nomes de estilo do ttk, com ponto
+no meio e sem espaco: 'Titulo.TLabel', 'Conversor.botao').
 """
 import ast
 import pathlib
@@ -43,6 +44,7 @@ SEM_ACENTO = {
 # cliques", do verbo dar).
 FRASES_ERRADAS = ("de dois cliques",)
 PALAVRA = re.compile(r"[A-Za-zÀ-ÿ]+")
+NOME_DE_ESTILO = re.compile(r"^[\w%]+(\.[\w%]+)+$")
 
 # Modulos cujo texto nao e lido pela pessoa: o XML do projeto do QGIS.
 IGNORADOS = {"qgis_project.py"}
@@ -60,7 +62,10 @@ def _docstrings(arvore):
 
 def _eh_texto_de_gente(valor):
     """Tem espaco, comeca com maiuscula ou termina em pontuacao (um pedaco de frase como
-    "substituido."). Chaves e nomes internos como 'feicoes' ou 'vazio' ficam de fora."""
+    "substituido."). Chaves e nomes internos como 'feicoes' ou 'vazio' ficam de fora, e os
+    nomes de estilo do ttk ('Titulo.TLabel')."""
+    if NOME_DE_ESTILO.match(valor):
+        return False
     return " " in valor or valor[:1].isupper() or valor[-1:] in ".:;,!?)\"'"
 
 

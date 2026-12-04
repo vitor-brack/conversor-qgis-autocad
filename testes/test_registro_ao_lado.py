@@ -6,6 +6,9 @@ para baixo dos passos, na coluna deles (onde sobrava espaco). O desenho fica com
 da janela. Na outra aba, ou com o desenho fechado, o quadro volta para baixo. Ampliado, ele
 some, como antes.
 
+O quadro so aparece depois que a primeira conversao comeca (antes nao ha o que dizer, e a tela
+pequena precisa do espaco para os passos); o fim da conversao fica nele, sem caixa de dialogo.
+
 A janela nasce escondida: nada aparece na tela de quem roda os testes.
 """
 import time
@@ -45,7 +48,9 @@ def janela(tmp_path_factory):
 
 @pytest.fixture
 def app(janela):
-    """A janela como ela abre: desenho fechado, na primeira aba (AutoCAD -> QGIS)."""
+    """A janela depois de uma conversao (o quadro "O que aconteceu" a vista), com o desenho
+    fechado, na primeira aba (AutoCAD -> QGIS)."""
+    janela._caixa_do_registro.sucesso("Pronto! 1 feição convertida.", "Arquivo: x.gpkg.")
     aba = janela.aba2
     if aba.painel.ampliado:
         aba.painel.ampliar(False)
@@ -87,6 +92,16 @@ def onde_esta_o_registro(app):
     return gerente or "escondido"
 
 
+def test_antes_da_primeira_conversao_o_quadro_nao_aparece(app):
+    caixa = app._caixa_do_registro
+    caixa.inicio()
+    app.update()
+    assert onde_esta_o_registro(app) == "escondido", "sem o que dizer, o espaço é dos passos"
+    caixa.comecar()
+    app.update()
+    assert onde_esta_o_registro(app) == "pack"
+
+
 def test_sem_o_desenho_o_registro_fica_embaixo_das_abas(app):
     app.update()
     assert onde_esta_o_registro(app) == "pack"
@@ -106,7 +121,9 @@ def test_o_desenho_ganha_a_altura_que_era_do_registro(app):
     app.registro_ao_lado(None)                       # como era antes
     app.update()
     embaixo = aba.painel.tela.winfo_height()
-    assert ao_lado > embaixo + 120, (embaixo, ao_lado)
+    altura_do_quadro = app._caixa_do_registro.winfo_height()
+    assert altura_do_quadro > 40
+    assert ao_lado >= embaixo + altura_do_quadro, (embaixo, ao_lado, altura_do_quadro)
 
 
 def test_na_outra_aba_o_registro_volta_para_baixo(app):
@@ -124,11 +141,11 @@ def test_ampliado_o_registro_some_e_volta_para_o_mesmo_lugar(app):
     aba.painel.botao_ampliar.invoke()
     app.update()
     assert onde_esta_o_registro(app) == "escondido"
-    assert aba.entrada.master.winfo_manager() == "", "os passos saem, como antes"
+    assert aba.rolagem.winfo_manager() == "", "os passos saem, como antes"
     aba.painel.botao_ampliar.invoke()
     app.update()
     assert onde_esta_o_registro(app) == "aba2"
-    assert aba.entrada.master.winfo_manager() == "grid" and aba.botao.winfo_manager() == "grid"
+    assert aba.rolagem.winfo_manager() == "grid" and aba.botao.winfo_manager() == "grid"
 
 
 def test_fechar_o_desenho_devolve_o_registro_para_baixo(app):
@@ -146,7 +163,7 @@ def test_fechar_o_desenho_ampliado_devolve_o_registro_para_baixo(app):
     aba._alternar_camadas()
     app.update()
     assert onde_esta_o_registro(app) == "pack"
-    assert aba.entrada.master.winfo_manager() == "grid"
+    assert aba.rolagem.winfo_manager() == "grid"
 
 
 def test_o_registro_continua_escrevendo(app):
@@ -258,18 +275,59 @@ def test_o_sistema_da_caixa_2_so_declara_de_onde_o_desenho_vem(app, monkeypatch,
 
 # ---------------------------------------------------------------------------
 # Contagem no singular nas telas: "1 feição", nao "1 feições".
-def test_o_fim_da_conversao_conta_uma_feicao_no_singular(app, monkeypatch, tmp_path):
-    from conversor import gui
-    caixas = []
-    monkeypatch.setattr(gui.messagebox, "askyesno",
-                        lambda titulo, texto, *a, **k: caixas.append(texto) or False)
+def test_o_fim_da_conversao_conta_uma_feicao_no_singular(app, tmp_path):
+    caixa = app._caixa_do_registro
     arquivo = str(tmp_path / "x.gpkg")
     app._avisar_sucesso({"feicoes": 1, "arquivos": [arquivo]})
     assert "Pronto! 1 feição convertida." in app.log.get("1.0", "end")
-    assert "Conversão concluída: 1 feição." in caixas[0], caixas[0]
+    assert caixa.titulo.cget("text") == "Pronto! 1 feição convertida."
     app._avisar_sucesso({"feicoes": 3, "arquivos": [arquivo]})
     assert "Pronto! 3 feições convertidas." in app.log.get("1.0", "end")
-    assert "Conversão concluída: 3 feições." in caixas[1], caixas[1]
+    assert caixa.titulo.cget("text") == "Pronto! 3 feições convertidas."
+
+
+def test_o_fim_da_conversao_fica_na_janela_sem_caixa_de_dialogo(app, monkeypatch, tmp_path):
+    # antes, uma caixa "Concluído" esperava resposta; agora o quadro embaixo do botão diz
+    # quantas feições, onde estão e oferece abrir a pasta (e o projeto, se houver)
+    from conversor import gui
+    janelas = []
+    for nome in ("askyesno", "showinfo", "showerror", "showwarning"):
+        monkeypatch.setattr(gui.messagebox, nome, lambda *a, **k: janelas.append(a))
+    projeto = str(tmp_path / "x.qgs")
+    app._avisar_sucesso({"feicoes": 2, "arquivos": [str(tmp_path / "x.gpkg")],
+                         "projeto": projeto})
+    app.update()
+    caixa = app._caixa_do_registro
+    assert not janelas, "nenhuma janela esperando resposta: %s" % janelas
+    assert caixa.estado == "sucesso" and onde_esta_o_registro(app) == "pack"
+    assert [b.cget("text") for b in caixa._botoes_das_acoes] == ["Abrir a pasta",
+                                                                 "Abrir no QGIS"]
+    assert "x.qgs" in caixa.texto.cget("text")
+    app._avisar_sucesso({"feicoes": 2, "arquivos": [str(tmp_path / "x.gpkg")]})
+    assert [b.cget("text") for b in caixa._botoes_das_acoes] == ["Abrir a pasta"]
+    assert "arraste" in caixa.texto.cget("text"), "sem projeto, diz como abrir no QGIS"
+
+
+def test_o_erro_aparece_na_janela_e_o_detalhe_fica_no_registro(app, monkeypatch):
+    from conversor import convert, gui
+    janelas = []
+    monkeypatch.setattr(gui.messagebox, "showerror", lambda *a, **k: janelas.append(a))
+    aba = app.aba2
+    texto_do_botao = aba.botao.cget("text")
+
+    def tarefa(registrar):
+        raise convert.ErroConversao("O arquivo está aberto em outro programa.\n\n"
+                                    "Feche o QGIS e tente de novo.")
+
+    app.executar(aba.botao, tarefa)
+    assert aba.botao.cget("text") == "Convertendo…" and aba.botao.instate(["disabled"])
+    caixa = app._caixa_do_registro
+    assert esperar(app, lambda: caixa.estado == "erro")
+    assert not janelas, "o erro fica na janela, sem caixa de diálogo"
+    assert "aberto em outro programa" in caixa.texto.cget("text")
+    assert "Feche o QGIS" not in caixa.texto.cget("text"), "só a primeira linha"
+    assert "Feche o QGIS" in app.log.get("1.0", "end"), "o resto fica nos detalhes"
+    assert aba.botao.cget("text") == texto_do_botao and not aba.botao.instate(["disabled"])
 
 
 def test_a_lista_de_camadas_do_qgis_conta_uma_feicao_no_singular(app, monkeypatch, tmp_path):
@@ -302,3 +360,65 @@ def test_a_primeira_aba_e_autocad_para_qgis(janela):
 
 def test_o_titulo_da_janela_e_so_o_nome_do_programa(janela):
     assert janela.title() == "Conversor Geo"
+
+
+# ---------------------------------------------------------------------------
+# a janela cabe na tela (1366 x 768 com a barra de tarefas embaixo)
+# ---------------------------------------------------------------------------
+# janela baixa (o zoom de 125% numa tela de 1366 x 768): o nome do programa sai de cima
+def _tamanho(janela, largura, altura):
+    """Avisa a janela de que ela mudou de tamanho (a janela escondida dos testes nao muda)."""
+    from types import SimpleNamespace
+    t = janela._t
+    janela._ao_mudar_o_tamanho(SimpleNamespace(widget=janela, width=t.px(largura),
+                                               height=t.px(altura)))
+    janela.update_idletasks()
+
+
+def test_janela_baixa_o_nome_sai_e_o_como_usar_vai_para_as_abas(janela):
+    """Com uns 530 pontos de altura, o nome do programa (titulo e subtitulo, uns 80 pontos)
+    sai, para os passos e a lista de camadas terem a altura; o nome continua na barra de
+    titulo da janela, e o "Como usar" fica a direita das abas."""
+    if janela.botao_ajuda is None:
+        pytest.skip("sem o COMO USAR.txt nao ha botao de ajuda")
+    try:
+        _tamanho(janela, 1080, 530)
+        assert not janela._cabecalho.winfo_manager()
+        assert janela._ajuda_nas_abas.winfo_manager() == "place"
+        assert janela._ajuda_nas_abas.place_info()["in"] == janela._abas
+        # ampliado: nada em cima; voltando, a janela continua baixa
+        janela.mostrar_cabecalho(False)
+        assert not janela._cabecalho.winfo_manager()
+        assert not janela._ajuda_nas_abas.winfo_manager()
+        janela.mostrar_cabecalho(True)
+        assert not janela._cabecalho.winfo_manager()
+        assert janela._ajuda_nas_abas.winfo_manager() == "place"
+    finally:
+        _tamanho(janela, 1400, 960)
+    assert janela._cabecalho.winfo_manager() == "pack", "alta, o nome volta"
+    assert not janela._ajuda_nas_abas.winfo_manager()
+
+
+def test_janela_baixa_e_estreita_o_nome_fica(janela):
+    """Estreita, o "Como usar" encostaria nas abas (que ficam no meio): o nome fica."""
+    try:
+        _tamanho(janela, 640, 530)
+        assert janela._cabecalho.winfo_manager() == "pack"
+        if janela._ajuda_nas_abas is not None:
+            assert not janela._ajuda_nas_abas.winfo_manager()
+    finally:
+        _tamanho(janela, 1400, 960)
+
+
+def test_o_nome_so_depende_do_tamanho_da_janela(janela):
+    """Esconder o nome nao muda o tamanho da janela, e so o tamanho da janela decide: nada vai
+    e volta. Eventos de pecas de dentro (o mesmo bind recebe os delas) nao contam."""
+    from types import SimpleNamespace
+    try:
+        _tamanho(janela, 1400, 960)
+        janela._ao_mudar_o_tamanho(SimpleNamespace(widget=janela._abas, width=10, height=10))
+        assert janela._cabecalho.winfo_manager() == "pack"
+        janela._ao_mudar_o_tamanho(SimpleNamespace(widget=janela, width=1, height=1))
+        assert janela._cabecalho.winfo_manager() == "pack", "1 x 1: a janela ainda nao abriu"
+    finally:
+        _tamanho(janela, 1400, 960)

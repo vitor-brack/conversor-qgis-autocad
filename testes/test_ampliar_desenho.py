@@ -65,6 +65,16 @@ def na_janela(widget):
     return bool(widget.winfo_manager())
 
 
+def na_aba(widget, aba):
+    """A vista dentro da aba: ele e cada quadro entre ele e a aba estao arrumados (os passos
+    ficam numa coluna que rola: esconder a coluna ja tira o passo da janela)."""
+    while widget is not aba:
+        if not widget.winfo_manager():
+            return False
+        widget = widget.master
+    return True
+
+
 def test_o_desenho_comeca_do_tamanho_normal(painel):
     assert painel.ampliado is False
     assert painel.botao_ampliar.cget("text") == "Ampliar desenho"
@@ -202,7 +212,7 @@ def aba(raiz, desenho):
 
 def test_ampliado_os_passos_e_o_quadro_do_que_aconteceu_saem(aba):
     aba.painel.botao_ampliar.invoke()
-    assert not na_janela(aba.entrada.master), "o passo 1 sai"
+    assert not na_aba(aba.entrada, aba), "o passo 1 sai"
     assert not na_janela(aba.botao), "o botao de converter sai"
     assert na_janela(aba.painel)
     assert aba.app_falso.registro == [False]
@@ -211,7 +221,7 @@ def test_ampliado_os_passos_e_o_quadro_do_que_aconteceu_saem(aba):
 def test_voltar_ao_normal_traz_os_passos_de_volta(aba):
     aba.painel.botao_ampliar.invoke()
     aba.painel.botao_ampliar.invoke()
-    assert na_janela(aba.entrada.master) and na_janela(aba.botao)
+    assert na_aba(aba.entrada, aba) and na_janela(aba.botao)
     assert aba.app_falso.registro == [False, True]
 
 
@@ -259,6 +269,6 @@ def test_desligar_a_escolha_de_camadas_ampliado_traz_os_passos_de_volta(aba):
     aba.painel.botao_ampliar.invoke()
     aba.escolher_camadas.set(False)
     aba._alternar_camadas()
-    assert na_janela(aba.entrada.master) and na_janela(aba.botao)
+    assert na_aba(aba.entrada, aba) and na_janela(aba.botao)
     assert not na_janela(aba.painel)
     assert aba.painel.ampliado is False
