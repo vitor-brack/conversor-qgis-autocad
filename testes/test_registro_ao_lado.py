@@ -364,6 +364,60 @@ def test_o_titulo_da_janela_e_so_o_nome_do_programa(janela):
 
 # ---------------------------------------------------------------------------
 # a janela cabe na tela (1366 x 768 com a barra de tarefas embaixo)
+def _pedidos_de_tamanho(janela, monkeypatch, tela=(1366, 768), atual=(840, 678, 263, 20)):
+    """Faz a janela "estar" numa tela do tamanho `tela` e guarda os tamanhos que ela pede (a
+    janela escondida dos testes nao aplica o tamanho pedido)."""
+    pedidos = []
+    largura, altura, x, y = atual
+    monkeypatch.setattr(janela, "winfo_screenwidth", lambda: tela[0])
+    monkeypatch.setattr(janela, "winfo_screenheight", lambda: tela[1])
+    monkeypatch.setattr(janela, "winfo_width", lambda: largura)
+    monkeypatch.setattr(janela, "winfo_height", lambda: altura)
+    monkeypatch.setattr(janela, "winfo_x", lambda: x)
+    monkeypatch.setattr(janela, "winfo_y", lambda: y)
+    monkeypatch.setattr(janela, "state", lambda *a: "normal")
+    monkeypatch.setattr(janela, "minsize", lambda *a: None)
+    monkeypatch.setattr(janela, "geometry", lambda *a: pedidos.append(a[0]) if a else "")
+    return pedidos
+
+
+def _medidas(pedido):
+    import re
+    m = re.fullmatch(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", pedido)
+    assert m, "o pedido diz o tamanho e o lugar: %r" % pedido
+    return tuple(int(v) for v in m.groups())
+
+
+def _cabe_na_tela(janela, pedido, tela):
+    """A janela inteira (com a barra de titulo) fica dentro da tela e acima da barra de
+    tarefas."""
+    t = janela._t
+    largura, altura, x, y = _medidas(pedido)
+    assert x >= 0 and x + largura <= tela[0], ("passa do lado direito", pedido)
+    assert y >= 0 and y + t.px(32) + altura <= tela[1] - t.px(48), \
+        ("fica atras da barra de tarefas", pedido)
+
+
+def test_a_janela_abre_dentro_da_tela_pequena(janela, monkeypatch):
+    pedidos = _pedidos_de_tamanho(janela, monkeypatch)
+    janela._tamanho_inicial()
+    _cabe_na_tela(janela, pedidos[-1], (1366, 768))
+
+
+def test_abrir_o_desenho_alarga_a_janela_sem_sair_da_tela(app, monkeypatch):
+    aba = app.aba2
+    pedidos = _pedidos_de_tamanho(app, monkeypatch)
+    try:
+        aba._ajustar_janela(True)
+        largura, _, _, _ = _medidas(pedidos[-1])
+        assert largura > 840, "alarga para caber o desenho ao lado"
+        _cabe_na_tela(app, pedidos[-1], (1366, 768))
+        aba._ajustar_janela(False)
+        assert _medidas(pedidos[-1]) == (840, 678, 263, 20), "fechando, volta como estava"
+    finally:
+        aba._geometria_antes = None
+
+
 # ---------------------------------------------------------------------------
 # janela baixa (o zoom de 125% numa tela de 1366 x 768): o nome do programa sai de cima
 def _tamanho(janela, largura, altura):

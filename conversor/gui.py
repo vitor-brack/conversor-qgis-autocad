@@ -36,6 +36,8 @@ FILTRO_CAD = [("Desenhos do AutoCAD", "*.dxf *.dwg"),
               ("DXF", "*.dxf"), ("DWG", "*.dwg"), ("Todos os arquivos", "*.*")]
 
 LARGURA_DO_TEXTO = 520          # pixels: onde as frases quebram antes de a janela abrir
+# A barra de tarefas do Windows e a barra de titulo da janela, em pixels de uma tela comum
+BARRA_DE_TAREFAS, BARRA_DE_TITULO = 48, 32
 # Janela mais baixa do que isto (pixels de uma tela comum; o zoom de 125% numa tela de
 # 1366 x 768 deixa uns 530): o nome do programa sai de cima, para os passos e a lista de
 # camadas ficarem com a altura, e o "Como usar" vai para a direita das abas, se a janela
@@ -692,6 +694,7 @@ class AbaCadParaQgis(_Aba):
         self._geometria_antes = None
         self._formulario = ()
         self._maximizei = False
+        self._maximizei_para_o_painel = False
         # fechando o painel: a largura da aba quando ele saiu (ver _passos_esperam_a_janela)
         self._largura_ao_fechar = None
         self._depois_dos_passos = None
@@ -815,25 +818,53 @@ class AbaCadParaQgis(_Aba):
 
     def _ajustar_janela(self, com_painel):
         """Alarga a janela para caber o painel e volta ao tamanho de antes ao fechar. Janela
-        maximizada ja tem espaco: nao mexe. Devolve True se a janela vai mudar de tamanho."""
+        maximizada ja tem espaco: nao mexe. Na tela pequena (1366 x 768, ou o zoom do Windows
+        em 125%) os passos e o desenho so cabem lado a lado com a janela maximizada. Devolve
+        True se a janela vai mudar de tamanho."""
         t = self._t
         topo = self.winfo_toplevel()
         try:
-            if topo.state() == "zoomed":
-                return False
+            estado = topo.state()
         except tk.TclError:
             return False
+        tela_l, tela_a = topo.winfo_screenwidth(), topo.winfo_screenheight()
         if com_painel:
-            self._geometria_antes = (topo.winfo_width(), topo.winfo_height())
-            topo.minsize(t.px(1100), t.px(600))
-            topo.geometry("%dx%d" % (max(topo.winfo_width(), t.px(1400)),
-                                     max(topo.winfo_height(), t.px(900))))
+            if estado == "zoomed":
+                return False
+            x, y = topo.winfo_x(), topo.winfo_y()
+            self._geometria_antes = (topo.winfo_width(), topo.winfo_height(), x, y)
+            largura = min(max(topo.winfo_width(), t.px(1400)), tela_l - t.px(40))
+            altura = min(max(topo.winfo_height(), t.px(900)), tela_a - t.px(90))
+            topo.minsize(min(t.px(1100), tela_l - t.px(40)), min(t.px(600), tela_a - t.px(90)))
+            # mais larga, a janela anda para a esquerda (e para cima) o que precisar para nao
+            # passar da tela: no lugar de antes, numa tela de 1366, o lado direito sumia
+            x = max(0, min(x, tela_l - largura))
+            y = max(0, min(y, tela_a - t.px(BARRA_DE_TAREFAS + BARRA_DE_TITULO) - altura))
+            topo.geometry("%dx%d+%d+%d" % (largura, altura, x, y))
+            self._maximizei_para_o_painel = False
+            if largura < t.px(1280):
+                try:
+                    if topo.winfo_viewable():
+                        topo.state("zoomed")
+                        self._maximizei_para_o_painel = True
+                except tk.TclError:
+                    pass
             return True
-        topo.minsize(t.px(620), t.px(560))
+        muda = False
+        if self._maximizei_para_o_painel:
+            self._maximizei_para_o_painel = False
+            try:
+                topo.state("normal")
+                muda = True
+            except tk.TclError:
+                pass
+        elif estado == "zoomed":
+            return False
+        topo.minsize(min(t.px(620), tela_l), min(t.px(560), tela_a - t.px(90)))
         if self._geometria_antes and self._geometria_antes[0] > 1:
-            topo.geometry("%dx%d" % self._geometria_antes)
-            return True
-        return False
+            topo.geometry("%dx%d+%d+%d" % self._geometria_antes)
+            muda = True
+        return muda
 
     def _atualizar_painel(self):
         """Faz o painel mostrar o desenho que esta no campo do passo 1."""
@@ -1049,10 +1080,18 @@ class App(tk.Tk):
 
     # -------------------------------------------------- montagem
     def _tamanho_inicial(self):
-        """O tamanho em que a janela abre (a coluna dos passos rola se faltar altura)."""
+        """Do tamanho que cabe na tela, no meio dela (na tela pequena, a coluna dos passos
+        rola)."""
         t = self._t
-        self.geometry("%dx%d" % (t.px(840), t.px(940)))
-        self.minsize(t.px(620), t.px(560))
+        tela_l, tela_a = self.winfo_screenwidth(), self.winfo_screenheight()
+        largura = min(t.px(840), tela_l - t.px(40))
+        altura = min(t.px(940), tela_a - t.px(90))
+        # no meio do que sobra da tela tirando a barra de tarefas; o tamanho pedido e o de
+        # dentro da janela, e a barra de titulo fica em cima dele
+        x = max(0, (tela_l - largura) // 2)
+        y = max(0, (tela_a - t.px(BARRA_DE_TAREFAS + BARRA_DE_TITULO) - altura) // 2)
+        self.geometry("%dx%d+%d+%d" % (largura, altura, x, y))
+        self.minsize(min(t.px(620), tela_l), min(t.px(560), tela_a - t.px(90)))
 
     def _montar_cabecalho(self):
         t = self._t
