@@ -44,7 +44,7 @@ import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
 
-from . import convert, dwg, dxf_estilo, previa, previa_raster as pr, tema
+from . import convert, cortina, dwg, dxf_estilo, previa, previa_raster as pr, tema
 from .componentes import Fileira, quebrar
 # so as funcoes, nao o modulo: varias funcoes daqui tem uma variavel local chamada `textos`
 from .textos import forma, quantos
@@ -658,7 +658,11 @@ class PainelCamadas(ttk.Frame):
                     lida, dxf, temporario = carga
                     if temporario:
                         self._pendentes.append(os.path.dirname(os.path.dirname(dxf)))
-                    self.definir_previa(lida, dxf_pronto=dxf)
+                    # por tras da cortina: a lista, o desenho e o resto do painel chegam
+                    # juntos, e nao aos pedacos
+                    cortina.de_uma_vez(
+                        self, lambda lida=lida, dxf=dxf: self.definir_previa(lida,
+                                                                            dxf_pronto=dxf))
                 elif tipo == "erro":
                     self._falhou(carga)
         except queue.Empty:
@@ -1191,7 +1195,8 @@ class PainelCamadas(ttk.Frame):
             self._regiao = (pr.regiao_visivel(self.vista, *self.tamanho()), 0)
 
     def alternar_ampliado(self):
-        self.ampliar(not self.ampliado)
+        # por tras da cortina: os passos saem (ou voltam) e a janela inteira se rearruma
+        cortina.de_uma_vez(self, lambda: self.ampliar(not self.ampliado))
 
     def ampliar(self, ligar=True):
         """O desenho grande: sem a lista de camadas, e quem esta em volta (a aba) esconde
@@ -1213,7 +1218,9 @@ class PainelCamadas(ttk.Frame):
         self._arrumar()
         topo = self.winfo_toplevel()
         if ligar:
-            self._esc = topo.bind("<Escape>", lambda _e: self.ampliar(False), add="+")
+            self._esc = topo.bind(
+                "<Escape>", lambda _e: cortina.de_uma_vez(self, lambda: self.ampliar(False)),
+                add="+")
             self.tela.focus_set()
         else:
             self._soltar_esc()
@@ -1290,6 +1297,13 @@ class PainelCamadas(ttk.Frame):
         # refeito quando o tamanho parar de mudar; ate la, o desenho e a vista continuam os
         # de antes (o clique no desenho continua certo)
         self._agendar_render(ESPERA_DO_TAMANHO, self._render_do_tamanho)
+        cortina.antes_de_sair(self, self._render_do_tamanho_ja)
+
+    def _render_do_tamanho_ja(self):
+        if self._depois_render:
+            self.after_cancel(self._depois_render)
+            self._depois_render = None
+        self._render_do_tamanho()
 
     def _render_do_tamanho(self):
         self._depois_render = None

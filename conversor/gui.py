@@ -19,7 +19,7 @@ import traceback
 import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
-from . import config, convert, crs_presets, dwg, dxfio, tema, textos
+from . import config, convert, cortina, crs_presets, dwg, dxfio, tema, textos
 from .componentes import MARGEM_DA_BARRA, Cartao, Recolhivel, Rolagem, quebrar
 from .gui_camadas import PainelCamadas, contar_escolhidas
 from .gui_saida import CampoSaida
@@ -720,6 +720,11 @@ class AbaCadParaQgis(_Aba):
 
     # -------------------------------------------------- o painel ao lado
     def _alternar_camadas(self):
+        # por tras da cortina: sem ela, o Windows mostra as rodadas da rearrumacao (o "Como
+        # usar" no lugar antigo e no novo, os passos cortados) por uns 400 ms
+        cortina.de_uma_vez(self, self._alternar_camadas_agora)
+
+    def _alternar_camadas_agora(self):
         # com o desenho ao lado, o quadro "O que aconteceu" vai para baixo dos passos e o
         # desenho fica com a altura toda da janela
         t = self._t
@@ -796,8 +801,10 @@ class AbaCadParaQgis(_Aba):
             self._maximizei = False
             try:
                 if topo.winfo_viewable() and topo.state() == "normal":
+                    cortina.vai_maximizar(topo)
                     topo.state("zoomed")
                     self._maximizei = True
+                    cortina.janela_mudou(topo)
             except tk.TclError:
                 pass
         else:
@@ -813,6 +820,7 @@ class AbaCadParaQgis(_Aba):
                 self._maximizei = False
                 try:
                     topo.state("normal")
+                    cortina.janela_mudou(topo)
                 except tk.TclError:
                     pass
 
@@ -840,13 +848,18 @@ class AbaCadParaQgis(_Aba):
             # passar da tela: no lugar de antes, numa tela de 1366, o lado direito sumia
             x = max(0, min(x, tela_l - largura))
             y = max(0, min(y, tela_a - t.px(BARRA_DE_TAREFAS + BARRA_DE_TITULO) - altura))
+            maximizar = largura < t.px(1280)
+            if maximizar:
+                cortina.vai_maximizar(topo)     # a cortina ja cobre a tela de uma vez
+            cortina.vai_mudar_a_janela(topo, largura, altura, x, y)
             topo.geometry("%dx%d+%d+%d" % (largura, altura, x, y))
             self._maximizei_para_o_painel = False
-            if largura < t.px(1280):
+            if maximizar:
                 try:
                     if topo.winfo_viewable():
                         topo.state("zoomed")
                         self._maximizei_para_o_painel = True
+                        cortina.janela_mudou(topo)
                 except tk.TclError:
                     pass
             return True
@@ -856,12 +869,14 @@ class AbaCadParaQgis(_Aba):
             try:
                 topo.state("normal")
                 muda = True
+                cortina.janela_mudou(topo)
             except tk.TclError:
                 pass
         elif estado == "zoomed":
             return False
         topo.minsize(min(t.px(620), tela_l), min(t.px(560), tela_a - t.px(90)))
         if self._geometria_antes and self._geometria_antes[0] > 1:
+            cortina.vai_mudar_a_janela(topo, *self._geometria_antes)
             topo.geometry("%dx%d+%d+%d" % self._geometria_antes)
             muda = True
         return muda
@@ -1071,6 +1086,7 @@ class App(tk.Tk):
         self._registro_na_aba = None         # a aba com o desenho aberto (ver registro_ao_lado)
         self._posicionar_registro()
         abas.bind("<<NotebookTabChanged>>", lambda _e: self._posicionar_registro())
+        abas.bind("<ButtonPress-1>", self._antes_de_trocar_de_aba, add="+")
 
         self.protocol("WM_DELETE_WINDOW", self.fechar)
         self._depois_drenar = self.after(100, self._drenar)
@@ -1193,6 +1209,18 @@ class App(tk.Tk):
 
     def registrar(self, texto):
         self._caixa_do_registro.registrar(texto)
+
+    def _antes_de_trocar_de_aba(self, evento):
+        """O clique numa aba que nao e a atual: a cortina sobe antes de a aba trocar (quem
+        troca e o proprio Notebook, logo depois deste bind), e a aba nova se arruma por baixo
+        dela."""
+        abas = self._abas
+        try:
+            aba = abas.tk.call(abas._w, "identify", "tab", evento.x, evento.y)
+        except tk.TclError:
+            return
+        if aba != "" and int(aba) != abas.index("current"):
+            cortina.de_uma_vez(abas, lambda: None)
 
     # -------------------------------------------------- a conversao
     def _drenar(self):

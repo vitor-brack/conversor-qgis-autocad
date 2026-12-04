@@ -7,7 +7,7 @@ quebra em duas quando falta largura.
 import tkinter as tk
 from tkinter import ttk
 
-from . import tema
+from . import cortina, tema
 
 
 def quebrar(rotulo):
@@ -97,7 +97,9 @@ class Recolhivel:
         self.abrir(False)
 
     def alternar(self):
-        self.abrir(not self.aberto)
+        # por tras da cortina: as escolhas abrindo empurram os cartoes de baixo, e a coluna
+        # se rearruma em varias rodadas
+        cortina.de_uma_vez(self.cartao, lambda: self.abrir(not self.aberto))
 
     def avisar(self, ligado):
         """Mostra o triangulo de "atencao" ao lado do resumo (fechado, o aviso de dentro nao
@@ -272,6 +274,7 @@ class Rolagem(ttk.Frame):
             # alargando, o texto quebrando de outro jeito): logo depois, quase sempre cabe.
             # A barra espera a janela se arrumar e confere de novo (ver _mostrar_a_barra)
             self._depois_barra = self.after(ESPERA_DA_BARRA, self._mostrar_a_barra)
+            cortina.antes_de_sair(self, self._mostrar_a_barra_ja)
 
     def _cancelar_a_espera(self):
         if self._depois_barra is not None:
@@ -280,6 +283,10 @@ class Rolagem(ttk.Frame):
             except tk.TclError:
                 pass
             self._depois_barra = None
+
+    def _mostrar_a_barra_ja(self):
+        self._cancelar_a_espera()
+        self._mostrar_a_barra()
 
     def _mostrar_a_barra(self):
         self._depois_barra = None
