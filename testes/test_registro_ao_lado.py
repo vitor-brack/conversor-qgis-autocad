@@ -418,6 +418,18 @@ def test_abrir_o_desenho_alarga_a_janela_sem_sair_da_tela(app, monkeypatch):
         aba._geometria_antes = None
 
 
+def test_fechar_a_janela_nao_deixa_o_laco_da_fila_agendado(janela):
+    """O laco que le a fila da conversao se reagenda a cada 100 ms; fechada a janela, ele nao
+    pode ficar agendado (rodaria sem a janela: "invalid command name ..._drenar")."""
+    from conversor.gui import App
+    outra = App()                    # a fixture deixa as preferencias e a janela escondida
+    outra.update()
+    outra.destroy()
+    agendados = [str(outra.tk.call("after", "info", id_)[0])
+                 for id_ in outra.tk.call("after", "info")]
+    assert not [s for s in agendados if "_drenar" in s], agendados
+
+
 # ---------------------------------------------------------------------------
 # janela baixa (o zoom de 125% numa tela de 1366 x 768): o nome do programa sai de cima
 def _tamanho(janela, largura, altura):

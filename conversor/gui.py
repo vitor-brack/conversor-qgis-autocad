@@ -1073,7 +1073,7 @@ class App(tk.Tk):
         abas.bind("<<NotebookTabChanged>>", lambda _e: self._posicionar_registro())
 
         self.protocol("WM_DELETE_WINDOW", self.fechar)
-        self.after(100, self._drenar)
+        self._depois_drenar = self.after(100, self._drenar)
         self.registrar("Pronto. O DXF funciona sem instalar mais nada; "
                        ".dwg precisa do ODA File Converter (%s)."
                        % ("instalado" if dwg.disponivel() else "não instalado"))
@@ -1217,7 +1217,7 @@ class App(tk.Tk):
                         "Não deu certo", primeira + " Veja os detalhes para saber mais.")
         except queue.Empty:
             pass
-        self.after(100, self._drenar)
+        self._depois_drenar = self.after(100, self._drenar)
 
     def _botao_volta(self, botao):
         texto = self._textos_dos_botoes.pop(str(botao), None)
@@ -1293,6 +1293,15 @@ class App(tk.Tk):
         config.salvar(self.cfg)
         self.aba2.painel.liberar(forcar=True)      # copias do DWG que o ODA deixou
         self.destroy()
+
+    def destroy(self):
+        # o laco de _drenar se reagenda sozinho: sem cancelar, ele ainda roda depois da janela
+        # fechada, sem os comandos dela ("invalid command name ..._drenar")
+        try:
+            self.after_cancel(self._depois_drenar)
+        except (AttributeError, tk.TclError, ValueError):
+            pass
+        super().destroy()
 
 
 def nitido_com_o_zoom_do_windows():
