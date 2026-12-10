@@ -1157,8 +1157,9 @@ def _converter_dxf(entrada, caminho_dxf, saida, epsg_origem, formato, epsg_desti
     # ---- imagens
     camadas_imagem = []
     # os nomes das tabelas da saida: camadas de dados, imagens ligadas e figuras coladas
-    # dividem o mesmo arquivo (o .gpkg) e nao podem repetir nome
-    usados = {c["nome"] for c in camadas_projeto}
+    # dividem o mesmo arquivo (o .gpkg) e nao podem repetir nome (em minusculas: o
+    # GeoPackage nao diferencia 'Mapa' de 'mapa')
+    usados = {c["nome"].lower() for c in camadas_projeto}
     if incluir_imagens and extras["imagens"]:
         camadas_imagem = _exportar_imagens(extras, entrada, caminho_dxf, caminho_qgs,
                                            epsg_origem, transformador, caixa, registrar,
@@ -1279,7 +1280,7 @@ def _converter_dxf(entrada, caminho_dxf, saida, epsg_origem, formato, epsg_desti
 
     return {"arquivos": gerados, "feicoes": total, "projeto": projeto,
             "imagens": len(camadas_imagem),
-            "grupos": sorted(_nome_grupo(k) for k in grupos)}
+            "grupos": sorted(_nomes_dos_grupos(grupos).values())}
 
 
 def _exportar_imagens(extras, entrada, caminho_dxf, caminho_qgs, epsg_origem,
@@ -1291,7 +1292,7 @@ def _exportar_imagens(extras, entrada, caminho_dxf, caminho_qgs, epsg_origem,
     tabela "Imagem_<nome>", se o formato a guardar (ver imagens_cad.conferir_para_o_gpkg); a
     que nao cabe, e as de Shapefile e GeoJSON, sao copiadas para a pasta "<projeto>_imagens"
     com o arquivo de mundo que as georreferencia, e o log diz por que ficaram soltas.
-    `usados` guarda os nomes de tabela ja tomados na saida.
+    `usados` guarda, em minusculas, os nomes de tabela ja tomados na saida.
 
     Imagem em camada desligada ou congelada (`escondidas`) vem desmarcada e
     nao entra no enquadramento."""
@@ -1313,9 +1314,9 @@ def _exportar_imagens(extras, entrada, caminho_dxf, caminho_qgs, epsg_origem,
             faltando.append(gravado or "(o desenho não informa o arquivo)")
             continue
         nome = _nome_seguro(os.path.splitext(os.path.basename(arquivo))[0])
-        if "Imagem_%s" % nome in usados:
+        if ("Imagem_%s" % nome).lower() in usados:
             nome = "%s_%d" % (nome, indice)
-        usados.add("Imagem_%s" % nome)
+        usados.add(("Imagem_%s" % nome).lower())
         oculta = imagem.get("camada") in escondidas
         motivo = None                                  # por que ficou solta, se ficou
         if no_gpkg:
@@ -1378,9 +1379,9 @@ def _exportar_figuras(figuras, saida, formato, caminho_qgs, epsg_origem, transfo
     for figura in figuras:
         base = _nome_seguro("%s_Figura" % figura["camada"])
         nome, n = base, 2
-        while nome in usados:
+        while nome.lower() in usados:
             nome, n = "%s_%d" % (base, n), n + 1
-        usados.add(nome)
+        usados.add(nome.lower())
         altura, largura = figura["imagem"].shape[:2]
         try:
             if formato == "GPKG":
@@ -1427,6 +1428,39 @@ def _nome_grupo(chave):
     """Nome da camada de saida: <camada do AutoCAD>_<tipo>."""
     camada_cad, _tipo, subtipo = chave
     return _nome_seguro("%s_%s" % (camada_cad, subtipo) if camada_cad else subtipo)
+
+
+def _nomes_dos_grupos(chaves):
+    """{chave: nome de saida}, sem repetir nome. Duas camadas diferentes do AutoCAD podem dar o
+    mesmo nome (o nome perde acento, espaco e simbolo: 'nome ruas' e 'NOME_RUAS'), e o GeoPackage
+    e o Windows nao diferenciam maiuscula de minuscula: sem isto a conversao parava, ou um
+    arquivo escrevia por cima do outro. Quem nao repete fica com o nome de sempre; o repetido
+    ganha _2, _3... (a camada do AutoCAD continua no campo Layer de cada feicao). A escolha de
+    quem fica com o nome limpo nao depende da ordem em que os grupos chegam."""
+    nomes, tomados = {}, set()
+    for chave in sorted(chaves, key=lambda c: tuple(str(parte) for parte in c)):
+        base = _nome_grupo(chave)
+        nome, n = base, 1
+        while nome.lower() in tomados:
+            n += 1
+            sufixo = "_%d" % n
+            nome = base[:50 - len(sufixo)] + sufixo
+        tomados.add(nome.lower())
+        nomes[chave] = nome
+    return nomes
+
+
+def _avisar_nomes_repetidos(nomes, registrar):
+    """Conta no log quais camadas do AutoCAD deram o mesmo nome (e como cada uma saiu)."""
+    por_base = {}
+    for chave, nome in nomes.items():
+        por_base.setdefault(_nome_grupo(chave).lower(), []).append((nome, chave[0] or chave[2]))
+    for _base, saidas in sorted(por_base.items()):
+        if len(saidas) > 1:
+            saidas.sort()
+            registrar("Camadas do desenho que davam o mesmo nome na saída ficaram separadas: %s "
+                      "(o campo Layer de cada feição diz a camada de origem)."
+                      % " e ".join("'%s' saiu como '%s'" % (camada, nome) for nome, camada in saidas))
 
 
 def _esquema(chave):
@@ -1621,6 +1655,8 @@ def _gravar_grupos(grupos, saida, formato, epsg, registrar, ordem=None):
     crs = CRS.from_epsg(int(epsg))
     gerados = []
     camadas_projeto = []
+    nomes = _nomes_dos_grupos(grupos)
+    _avisar_nomes_repetidos(nomes, registrar)
 
     if formato == "GPKG":
         # Um unico .gpkg com uma camada por grupo. Removemos antes para nao
@@ -1629,7 +1665,7 @@ def _gravar_grupos(grupos, saida, formato, epsg, registrar, ordem=None):
         if os.path.exists(saida):
             os.remove(saida)
         for chave, feicoes in _ordenados(grupos, ordem):
-            nome = _nome_grupo(chave)
+            nome = nomes[chave]
             with fiona.open(saida, "w", driver="GPKG", layer=nome, crs=crs,
                             schema=_esquema(chave)) as destino:
                 destino.writerecords(feicoes)
@@ -1645,7 +1681,7 @@ def _gravar_grupos(grupos, saida, formato, epsg, registrar, ordem=None):
         pasta = os.path.splitext(saida)[0]
         os.makedirs(pasta, exist_ok=True)
         for chave, feicoes in _ordenados(grupos, ordem):
-            nome = _nome_grupo(chave)
+            nome = nomes[chave]
             esquema = _esquema(chave)
             # texto no DBF tem no maximo 254 caracteres (o padrao do Fiona e 80)
             esquema["properties"] = {ABREVIACOES_SHP.get(k, k): ("str:254" if v == "str" else v)
@@ -1676,7 +1712,7 @@ def _gravar_grupos(grupos, saida, formato, epsg, registrar, ordem=None):
         pasta = os.path.splitext(saida)[0]
         os.makedirs(pasta, exist_ok=True)
         for chave, feicoes in _ordenados(grupos, ordem):
-            nome = _nome_grupo(chave)
+            nome = nomes[chave]
             destino_json = os.path.join(pasta, nome + ".geojson")
             with fiona.open(destino_json, "w", driver="GeoJSON", crs=crs,
                             schema=_esquema(chave)) as destino:
