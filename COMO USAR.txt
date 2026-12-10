@@ -515,6 +515,57 @@ Arquivo > Salvar Como e escolha
 
 
 -----------------------------------------------------------
+  CONFERIR MUITOS DESENHOS DE UMA VEZ (TriagemGeo.exe)
+-----------------------------------------------------------
+
+Na pasta do programa há um segundo arquivo, o TriagemGeo.exe.
+Ele olha todos os desenhos (.dwg e .dxf) de uma pasta, um depois
+do outro, e diz quais merecem atenção ANTES de você converter.
+Os desenhos originais só são lidos, nunca alterados.
+
+1. Abra o TriagemGeo.exe (dois cliques). Abre uma janela preta.
+2. Arraste a pasta dos desenhos para dentro dessa janela e
+   aperte Enter. As subpastas também entram.
+3. Deixe rodar. Cada desenho leva de alguns segundos a alguns
+   minutos; com muitos desenhos, deixe a noite toda. Se fechar
+   a janela no meio, abra de novo e escolha a mesma pasta: ele
+   continua de onde parou.
+4. No fim, abra o arquivo relatorio.html, que fica na pasta
+   "Triagem Geo" dentro da pasta analisada. Os desenhos que
+   mais pedem atenção aparecem primeiro, cada um com uma
+   miniatura e a lista do que foi achado: por exemplo, uma
+   planilha do Excel colada no desenho (o programa não leva),
+   uma imagem ligada cujo arquivo não está neste computador, ou
+   um desenho que não abriu. A mesma lista está no relatorio.csv,
+   que o Excel abre.
+
+"Sem alertas" quer dizer só que a triagem não achou nada que
+ela saiba medir. Não garante que o desenho saiu idêntico ao do
+AutoCAD.
+
+Cópias idênticas: desenhos com exatamente o mesmo conteúdo na
+mesma pasta (como "projeto (2).dwg" e "projeto (3).dwg") são
+analisados uma vez só. No relatório, cada cópia aparece com o
+mesmo resultado do original e a indicação "Cópia idêntica
+de ...". Isso costuma cortar uma boa parte do tempo.
+
+Enquanto a triagem roda, o Windows não entra em suspensão
+sozinho. Ao terminar (ou ao fechar a janela), tudo volta ao
+normal.
+
+Memória: cada desenho pode usar, no máximo, 40% da memória do
+computador (até 6 GB). Um desenho pesado demais para isso
+aparece no relatório como "Falhou" e a triagem segue com os
+outros; o computador não trava. Ela também trabalha em
+prioridade baixa, então dá para usar o computador enquanto
+ela roda.
+
+Dica: imagens ligadas e referências externas (xref) só são
+achadas se os arquivos delas estiverem neste computador. Por
+isso o ideal é rodar a triagem no computador onde os projetos
+foram feitos.
+
+-----------------------------------------------------------
   OBSERVAÇÕES
 -----------------------------------------------------------
 

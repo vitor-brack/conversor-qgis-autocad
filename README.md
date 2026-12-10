@@ -591,7 +591,50 @@ Sem argumentos abre a janela. Com argumentos funciona por linha de comando:
 
 # AutoCAD -> QGIS
 .\.venv\Scripts\python.exe -m conversor paraqgis campo.dxf saida.gpkg --epsg 31982
+
+# Triagem em lote: olha todos os desenhos de uma pasta e diz quais merecem atenção
+.\.venv\Scripts\python.exe -m conversor triagem D:\Projetos
 ```
+
+## Triagem em lote
+
+Para conferir muitos desenhos sem abrir um por um. Para cada `.dwg` ou `.dxf` da pasta (e das
+subpastas) o programa faz a conversão de verdade para um `.gpkg` que logo some, desenha a
+miniatura da prévia e confere o que há no desenho. No fim grava, na pasta `Triagem Geo`,
+um `relatorio.html` (miniaturas, filtro, os piores primeiro) e um `relatorio.csv`.
+
+O que ela acusa, por desenho: a conversão que falhou, travou ou passou do tempo; nenhuma
+feição; desenho só na folha de impressão; **objeto colado que o programa não leva** (planilha do
+Excel, por exemplo); imagem ligada ou referência externa (xref) cujo arquivo não foi achado;
+tipos de objeto que o programa não leva (3DSOLID, XLINE...); feições longe do desenho; avisos
+da conversão.
+
+- Cada desenho roda num processo à parte, com limite de tempo (`--limite`, 900 s): um arquivo
+  corrompido que trava não derruba o lote, e o ODA File Converter que ficou pendurado é morto
+  junto. Cada processo tem um `TEMP` só dele, apagado no fim.
+- Cada desenho tem um teto de memória (`--memoria GB`; padrão 40% da RAM, entre 1,5 e 6 GB),
+  imposto pelo Windows com um Job Object que também vale para o ODA, e a triagem roda em
+  prioridade baixa. Passou do teto: o desenho vira "Falhou: passou do limite de memória" e o lote
+  segue; o computador não sente. Foi preciso: um desenho de 3 MB com um ponto perdido a milhões de
+  metros do resto levou a ordem das camadas de linha (`_ordem_das_linhas`) a 46 GB de memória.
+- Desenhos de **mesmo conteúdo na mesma pasta** (comparados por tamanho e SHA-1) são analisados
+  uma vez só: as cópias recebem o resultado e a miniatura do primeiro (`copia_de` no `.json`,
+  coluna "Cópia de" no `.csv`). Na mesma pasta porque imagens ligadas e xrefs são procuradas a
+  partir dela. Num lote real, 925 de 3608 desenhos eram cópias exatas. A previsão de tempo
+  ignora as cópias e pesa cada desenho pelo tamanho.
+- Enquanto roda, a triagem pede ao Windows para não dormir (`SetThreadExecutionState`, só desta
+  thread: não mexe em configuração nenhuma e some quando ela acaba).
+- Dá para interromper (Ctrl+C) e continuar: o que já foi analisado e não mudou é pulado
+  (`--refazer` analisa tudo de novo). O relatório é regravado de tempos em tempos.
+- Os originais só são lidos.
+- "Sem alertas" quer dizer que a triagem não achou nada que ela saiba medir. Ela não compara
+  com o AutoCAD: isso fica para uma segunda etapa (um script do AutoCAD 2007 que imprime cada
+  desenho para PNG, para comparar com a prévia).
+- Imagens ligadas e xrefs só são achadas se os arquivos estiverem no computador em que a
+  triagem roda; por isso o melhor é rodar no PC onde os projetos foram feitos.
+
+`TriagemGeo.exe` é o mesmo programa com console: abre pedindo a pasta (dá para arrastá-la para
+dentro da janela) e espera uma tecla no fim.
 
 ## Como gerar o executável
 
@@ -600,7 +643,8 @@ Sem argumentos abre a janela. Com argumentos funciona por linha de comando:
 ```
 
 Sai em `dist\ConversorGeo\`, já com o `COMO USAR.txt` ao lado do
-`ConversorGeo.exe`. Copie a pasta inteira para o computador de destino e crie
+`ConversorGeo.exe` e do `TriagemGeo.exe` (a triagem em lote, com console; os dois dividem
+as mesmas bibliotecas). Copie a pasta inteira para o computador de destino e crie
 um atalho para o executável.
 
 ## Estrutura
@@ -625,8 +669,13 @@ conversor/
   componentes.py   peças da janela: o cartão de cada passo, a coluna que rola, "Alterar"
   tema.py          cores, letras e desenho dos botões; cresce com o zoom do Windows
   cortina.py       foto da janela por cima enquanto ela se rearruma, sem quadros pela metade
+  triagem.py       a triagem em lote: varre a pasta, inventaria cada desenho, pontua, um processo por desenho
+  triagem_relatorio.py  junta os resultados no relatorio.html e no relatorio.csv
+  triagem_cli.py   a linha de comando da triagem e o modo interativo do TriagemGeo.exe
+  limite_de_memoria.py  o teto de memória de um processo e dos filhos dele (Job Object do Windows)
 testes/            testes automatizados
 executar.py        ponto de entrada que o PyInstaller empacota
+triagem_executar.py  o mesmo, para o TriagemGeo.exe (com console)
 conversor.spec     receita do PyInstaller
 COMO USAR.txt      manual de quem usa o programa (vai junto com o executável)
 ```
