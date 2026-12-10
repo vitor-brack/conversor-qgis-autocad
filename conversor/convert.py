@@ -1148,7 +1148,7 @@ def _converter_dxf(entrada, caminho_dxf, saida, epsg_origem, formato, epsg_desti
     # Quem o AutoCAD desenha depois fica por cima: entre as camadas de linha
     # (ver _ordem_das_linhas) e, dentro de cada camada, entre as feicoes -- o
     # QGIS as desenha na ordem em que estao gravadas.
-    ordem_linhas = _ordem_das_linhas(grupos, posicoes)
+    ordem_linhas = _ordem_das_linhas(grupos, posicoes, avisar=registrar)
     for feicoes in grupos.values():
         feicoes.sort(key=lambda f: posicoes.get(id(f), 0))
     gerados, camadas_projeto = _gravar_grupos(grupos, saida, formato,
@@ -1447,7 +1447,8 @@ def _ordenados(grupos, ordem=None):
     ordem = ordem or {}
     return sorted(grupos.items(),
                   key=lambda item: (ORDEM.get(item[0][2], 9), ordem.get(item[0], 0),
-                                    _nome_grupo(item[0])))
+                                    _nome_grupo(item[0]),
+                                    tuple(str(parte) for parte in item[0])))
 
 
 def _chave_de_desenho(handle, chaves_desenho):
@@ -1462,7 +1463,13 @@ def _chave_de_desenho(handle, chaves_desenho):
         return 0
 
 
-def _ordem_das_linhas(grupos, posicoes, limite=2000000):
+ORCAMENTO_DA_ORDEM = 60000000   # comparacoes de trechos que a ordem pode fazer antes de desistir
+ENTRADAS_DA_GRADE = 25000000    # e quantas vezes a grade de busca pode guardar um trecho (os
+                                # desenhos reais usam menos de 1 milhao)
+
+
+def _ordem_das_linhas(grupos, posicoes, limite=2000000, orcamento=ORCAMENTO_DA_ORDEM, avisar=None,
+                      entradas_max=ENTRADAS_DA_GRADE):
     """Ordem das camadas de linha no QGIS: {chave do grupo: posicao, 0 = por cima}.
 
     No QGIS cada camada do AutoCAD vira uma camada, e a de cima no painel
@@ -1477,8 +1484,21 @@ def _ordem_das_linhas(grupos, posicoes, limite=2000000):
     voto, do tamanho do trecho, para a que o AutoCAD desenha por cima; as
     camadas seguem os votos (o mais forte decide quando eles se contradizem).
     Camada que nao disputa trecho nenhum fica na ordem alfabetica.
+
+    O trabalho e limitado: passando de `limite` trechos, de `entradas_max` na
+    grade ou de `orcamento` comparacoes, fica a ordem alfabetica (e `avisar`
+    conta isso). Sem o limite,
+    um desenho de 3 MB com um ponto perdido a milhoes de metros do resto (que
+    estica a grade e joga quase tudo numa celula so) levou esta funcao a 46 GB
+    de memoria e travou o computador.
     """
     import heapq
+
+    def desistir(motivo):
+        if avisar:
+            avisar("AVISO: %s: as camadas de linha ficaram em ordem alfabética (onde duas se "
+                   "sobrepõem, a cor pode ser a de outra camada, diferente da do AutoCAD)." % motivo)
+        return padrao
 
     chaves = sorted((c for c in grupos if c[2] == "LineString"), key=_nome_grupo)
     padrao = {c: i for i, c in enumerate(chaves)}
@@ -1497,7 +1517,7 @@ def _ordem_das_linhas(grupos, posicoes, limite=2000000):
                     if a[0] != b[0] or a[1] != b[1]:
                         trechos.append((g, cor, pos, a[0], a[1], b[0], b[1]))
     if len(trechos) > limite:
-        return padrao                          # desenho enorme: fica como estava
+        return desistir("desenho enorme")
     xs = [t[3] for t in trechos] + [t[5] for t in trechos]
     ys = [t[4] for t in trechos] + [t[6] for t in trechos]
     diagonal = math.hypot(max(xs) - min(xs), max(ys) - min(ys)) or 1.0
@@ -1506,26 +1526,42 @@ def _ordem_das_linhas(grupos, posicoes, limite=2000000):
     x0, y0 = min(xs), min(ys)
 
     celulas = {}
+    canto = []            # a primeira celula (de baixo e da esquerda) de cada trecho
+    entradas = 0
     for i, (_g, _c, _p, ax, ay, bx, by) in enumerate(trechos):
-        for cx in range(int((min(ax, bx) - tol - x0) // lado), int((max(ax, bx) + tol - x0) // lado) + 1):
-            for cy in range(int((min(ay, by) - tol - y0) // lado),
-                            int((max(ay, by) + tol - y0) // lado) + 1):
+        ix0, ix1 = (int((min(ax, bx) - tol - x0) // lado), int((max(ax, bx) + tol - x0) // lado))
+        iy0, iy1 = (int((min(ay, by) - tol - y0) // lado), int((max(ay, by) + tol - y0) // lado))
+        entradas += (ix1 - ix0 + 1) * (iy1 - iy0 + 1)
+        if entradas > entradas_max:           # linha diagonal enche a caixa inteira dela
+            return desistir("desenho muito denso")
+        canto.append((ix0, iy0))
+        for cx in range(ix0, ix1 + 1):
+            for cy in range(iy0, iy1 + 1):
                 celulas.setdefault((cx, cy), []).append(i)
 
+    comparacoes = sum(k * (k - 1) // 2 for k in map(len, celulas.values()))
+    if comparacoes > orcamento:
+        return desistir("desenho muito denso")
+
     votos = {}
-    vistos = set()
-    for indices in celulas.values():
+    for (celula_x, celula_y), indices in celulas.items():
         if len(indices) < 2:
             continue
         for n, i in enumerate(indices):
             gi, ci, pi, ax, ay, bx, by = trechos[i]
+            canto_ix, canto_iy = canto[i]
             comp = math.hypot(bx - ax, by - ay)
             ux, uy = (bx - ax) / comp, (by - ay) / comp
             for j in indices[n + 1:]:
                 gj, cj, pj, cx_, cy_, dx_, dy_ = trechos[j]
-                if gi == gj or ci == cj or pi == pj or (i, j) in vistos:
+                if gi == gj or ci == cj or pi == pj:
                     continue
-                vistos.add((i, j))
+                # Um par aparece em varias celulas; so conta na do canto de baixo da area em
+                # que as duas faixas se cruzam (as duas estao la). Assim ninguem precisa
+                # guardar os pares ja vistos, que eram bilhoes num desenho denso.
+                if (max(canto_ix, canto[j][0]) != celula_x
+                        or max(canto_iy, canto[j][1]) != celula_y):
+                    continue
                 # as duas pontas do outro trecho em cima da reta deste?
                 d1 = abs(-(cx_ - ax) * uy + (cy_ - ay) * ux)
                 d2 = abs(-(dx_ - ax) * uy + (dy_ - ay) * ux)
