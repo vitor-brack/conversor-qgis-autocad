@@ -11,11 +11,25 @@ def main():
         abrir_janela()
         return 0
 
+    if sys.argv[1] == "triagem-um":
+        # o processo filho da triagem em lote: um desenho, e o resultado vai para um .json
+        from . import triagem
+        triagem.analisar_arquivo(sys.argv[2], sys.argv[3])
+        return 0
+
+    if sys.argv[1] == "triagem":
+        from . import triagem_cli
+        return triagem_cli.main(sys.argv[2:])
+
     from . import convert, crs_presets, textos
 
     ap = argparse.ArgumentParser(
         prog="conversor", description="Converte entre formatos do QGIS e do AutoCAD.")
     sub = ap.add_subparsers(dest="comando", required=True)
+
+    # só para aparecer na ajuda: quem trata é o desvio lá em cima (ver triagem_cli.py)
+    sub.add_parser("triagem", help="olha todos os desenhos de uma pasta e diz quais merecem "
+                                   "atenção (conversor triagem --help)")
 
     p1 = sub.add_parser("paracad", help="QGIS -> AutoCAD (.dxf/.dwg)")
     p1.add_argument("entrada")

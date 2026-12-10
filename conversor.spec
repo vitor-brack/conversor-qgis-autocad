@@ -24,23 +24,34 @@ dados = collect_data_files("fiona") + collect_data_files("pyproj")
 ocultos = (collect_submodules("fiona") + collect_submodules("pyproj")
            + collect_submodules("ezdxf.acc"))
 
-a = Analysis(
-    ["executar.py"],
-    pathex=[],
-    binaries=[],
-    datas=dados,
-    hiddenimports=ocultos,
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    # Pesos mortos: nada disso e usado e sao centenas de MB.
-    # (unittest NAO pode sair: o numpy, usado pelo ezdxf, o importa ao carregar)
-    excludes=["matplotlib", "numpy.random._examples", "tkinter.test",
-              "test", "pydoc_data", "pandas", "geopandas",
-              "IPython", "jupyter", "notebook", "PIL", "PySide6", "PyQt5"],
-    noarchive=False,
-)
+# Pesos mortos: nada disso e usado e sao centenas de MB.
+# (unittest NAO pode sair: o numpy, usado pelo ezdxf, o importa ao carregar)
+EXCLUIDOS = ["matplotlib", "numpy.random._examples", "tkinter.test",
+             "test", "pydoc_data", "pandas", "geopandas",
+             "IPython", "jupyter", "notebook", "PIL", "PySide6", "PyQt5"]
+
+
+def analisar(script):
+    return Analysis(
+        [script],
+        pathex=[],
+        binaries=[],
+        datas=dados,
+        hiddenimports=ocultos,
+        hookspath=[],
+        hooksconfig={},
+        runtime_hooks=[],
+        excludes=EXCLUIDOS,
+        noarchive=False,
+    )
+
+
+a = analisar("executar.py")
 pyz = PYZ(a.pure)
+# A triagem em lote e o mesmo programa com janela de console (ver triagem_executar.py): vai
+# para a mesma pasta e usa as mesmas bibliotecas. No modo arquivo-unico ela nao entra.
+b = analisar("triagem_executar.py")
+pyz_b = PYZ(b.pure)
 
 nome = "ConversorGeo"
 
@@ -59,7 +70,15 @@ else:
         strip=False, upx=False, console=False,
         disable_windowed_traceback=False, argv_emulation=False,
     )
-    coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name=nome)
+    exe_triagem = EXE(
+        pyz_b, b.scripts, [],
+        exclude_binaries=True,
+        name="TriagemGeo", debug=False, bootloader_ignore_signals=False,
+        strip=False, upx=False, console=True,
+        disable_windowed_traceback=False, argv_emulation=False,
+    )
+    coll = COLLECT(exe, a.binaries, a.datas, exe_triagem, b.binaries, b.datas,
+                   strip=False, upx=False, name=nome)
 
 # O manual de quem usa o programa vai ao lado do executavel. O COLLECT apaga a
 # pasta de saida a cada build, entao a copia e feita aqui, depois dele.
