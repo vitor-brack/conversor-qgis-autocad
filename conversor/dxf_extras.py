@@ -49,7 +49,7 @@ def ler(caminho_dxf):
         if tipo == "MTEXT" and secao == "ENTITIES" and handle:
             mtext[handle] = {"largura": _numero(reg.get(41)),
                              "espacamento": _numero(reg.get(44), 1.0) or 1.0}
-        elif tipo == "IMAGE" and secao == "ENTITIES" and reg.get(67) != "1":
+        elif tipo == "IMAGE" and secao == "ENTITIES" and (reg.get(67) or "").strip() != "1":
             imagens.append({
                 "handle": handle,
                 "camada": reg.get(8) or "0",
